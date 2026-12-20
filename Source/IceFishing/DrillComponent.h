@@ -21,6 +21,16 @@ public:
     AFishingHole();
     UFUNCTION(BlueprintPure, Category="Fishing")
     FVector WaterPoint() const { return GetActorLocation() - FVector(0,0,7.9f); }
+    static constexpr int32 DepletionChance = 12;
+    static constexpr int32 RestMetres = 8;
+    static FString MoveHint()
+    {
+        return FString::Printf(TEXT("The fish moved on! Drill a new hole %d metres away."),RestMetres);
+    }
+    bool IsDepleted() const { return bDepleted; }
+    void FinishAttempt(int32 Roll) { bDepleted |= Roll < DepletionChance; }
+private:
+    bool bDepleted = false;
 };
 
 UCLASS()
@@ -41,7 +51,7 @@ public:
     AFishingHole* AimedHole() const;
 
 private:
-    enum class ESpot { NoIce, NoDrill, AimLower, Weak, Hole, TooClose, Shallow, Moving, Ready };
+    enum class ESpot { NoIce, NoDrill, AimLower, Weak, Hole, Depleted, TooClose, Shallow, Moving, Ready };
     ESpot Inspect(FVector& Point, AFishingHole** OutHole = nullptr) const;
     void Finish();
     void Message(const TCHAR* Text);
@@ -81,6 +91,7 @@ class ICEFISHING_API ADrillHUD : public AHUD
 public:
     virtual void DrawHUD() override;
 private:
+    void DrawFishingResult(const FString& Text, UTexture2D* Icon);
     void DrawFight(const struct FFishingFight& Fight);
 };
 

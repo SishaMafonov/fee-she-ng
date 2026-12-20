@@ -7,7 +7,7 @@ def unit(v):
     return v / np.linalg.norm(v)
 
 
-def build(Mesh):
+def build(Mesh, upgraded=False):
     navy = (6, 14, 24)
     cloth = (11, 33, 48)
     rubber = (4, 7, 10)
@@ -20,6 +20,9 @@ def build(Mesh):
     red = (147, 20, 7)
     orange = (210, 44, 9)
     rust = (79, 10, 5)
+    if upgraded:
+        navy, cork, toast = (3,24,28), (3,89,82), (3,34,39)
+        orange, gold = (11,169,149), (245,177,49)
     X,Y,Z = np.eye(3)
     m = Mesh()
 
@@ -84,9 +87,12 @@ def build(Mesh):
                      (start+length,1.55)],cork)
         for i in range(length-1):
             t = start+.8+i
-            shaft(t,.058,1.915-.12*(t-start)/length,toast if i%4==0 else (145,68,22))
+            shaft(t,.058,1.915-.12*(t-start)/length,toast if upgraded or i%4==0 else (145,68,22))
         for t in (start-.18,start+length):
             shaft(t,.23,1.78,brass)
+    if upgraded:
+        for t in (19,20,26,27):
+            shaft(t,.42,1.97,gold)
     shaft(-14.6,1.55,2.1,rubber)
     for t in (6.4,13.4,29.3):
         shaft(t,1.2,1.58,navy)
@@ -114,12 +120,12 @@ def build(Mesh):
         tube([(t-1.15,0,-r),(t,0,-drop+.38)],.10,steel,8)
         tube([prev,eye],.059,cream,8)
         prev = eye
-    m.save("AnglerRod")
+    m.save("AnglerRod2" if upgraded else "AnglerRod")
     m = Mesh()
     # Pivot at spool centre, local Y is the axle.
     o = X*0
     disc(o,Y,-2.16,.41,4.16,brass,48)
-    disc(o,Y,-2.35,.27,3.8,(68,31,9),48)
+    disc(o,Y,-2.35,.27,3.8,(4,81,78) if upgraded else (68,31,9),48)
     torus(o-2.36*Y,Y,3.7,.11,gold)
     for i in range(10):
         p = (cos(i*tau/10)*X+sin(i*tau/10)*Z)*2.84
@@ -130,7 +136,9 @@ def build(Mesh):
     disc(o,Y,-3.4,.51,.63,gold)
     disc(2.86*X-2.3*Z,Y,-5.8,2.37,.68,rubber)
     disc(2.86*X-2.3*Z,Y,-5.91,.22,.59,brass)
-    m.save("AnglerSpool")
+    m.save("AnglerSpool2" if upgraded else "AnglerSpool")
+    if upgraded:
+        return
 
     # Sculpted mitten shells with a rounded finger pocket wrapping the cork,
     # separate thumb, dark palm panel, piping, knitted cuff and padded sleeve.

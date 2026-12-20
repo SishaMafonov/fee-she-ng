@@ -8,6 +8,14 @@ Use **WASD** to walk, **mouse** to look around, **Left Shift** to run and **Spac
 
 On Windows with the default UE 4.27 installation and the editor target built, double-click **PlayIceFishing.cmd** to start a windowed game.
 
+## Pine & Fin tackle shop
+
+Turn left at the starting bank and walk up to the door at either end of the red hut. Press **E** to enter. Walk up to Maya at the counter, face her and press **E** to open her catalogue. Click **Sell 1** next to a species or **Sell all** to empty your container. Each button shows what you can sell and the catalogue shows the total before you sell everything.
+
+You start with **100.00 units** and **10 jars of worms**. Use **−** and **+** to choose how many jars to buy at **10.00** each. Maya has **100 jars** for the session. **Buy & equip** spends **500.00** to replace your starter rod with the teal level 2 rod. Check your balance in the backpack or catalogue.
+
+Press **Esc** to close the catalogue. Face the exit and press **E** near the door to return to the same side of the hut. Your wallet, gear, catch, shop stock and drilled holes last until you restart the game.
+
 ## Fish preview
 
 [View the Winter Lake field guide](Art/FishGuide.png)
@@ -16,18 +24,20 @@ Press **P** at the starting bank to see a close-up of the yellow perch. Use **Le
 
 The preview fits each fish to the camera. During play the fish use their own model sizes. The lengths below are rounded. Once a check finds a fish, the game picks its species using the odds below. The preview and rod level have no effect on this draw.
 
-| Species | Length | Share of fish | Minimum rod level to land |
-| --- | ---: | ---: | ---: |
-| Yellow perch | 30 cm | 23% | 1 |
-| Crucian carp | 25 cm | 19% | 1 |
-| Bream | 32 cm | 17% | 1 |
-| Carp | 35 cm | 11% | 2 |
-| Pike | 46 cm | 10% | 2 |
-| Zander | 38 cm | 10% | 1 |
-| Eel | 48 cm | 4% | 1 |
-| Catfish | 43 cm | 4% | 2 |
-| Beluga sturgeon | 50 cm | 1% | 2 |
-| Anglerfish | 34 cm | 1% | 1 |
+| Species | Length | Share of fish | Minimum rod level to land | Units per fish |
+| --- | ---: | ---: | ---: | ---: |
+| Yellow perch | 30 cm | 23% | 1 | 40.00 |
+| Crucian carp | 25 cm | 19% | 1 | 35.00 |
+| Bream | 32 cm | 17% | 1 | 35.00 |
+| Carp | 35 cm | 11% | 2 | 65.00 |
+| Pike | 46 cm | 10% | 2 | 60.00 |
+| Zander | 38 cm | 10% | 1 | 85.00 |
+| Eel | 48 cm | 4% | 1 | 190.00 |
+| Catfish | 43 cm | 4% | 2 | 95.00 |
+| Beluga sturgeon | 50 cm | 1% | 2 | 335.00 |
+| Anglerfish | 34 cm | 1% | 1 | 480.00 |
+
+Maya pays a fixed amount per fish. The starting values use relative Polish prices per kilogram from [Certa](https://certatrzebiez.pl/?page_id=16) for most species and [Pogórze](https://www.ryby.cieszyn.pl/) for carp and sturgeon. European perch stands in for yellow perch, farmed sturgeon for beluga, and [monkfish tail](https://popularnaryba.com/pl/menu/zabnica-249.html) for the fantasy anglerfish. To balance the game, `PriceCents()` in `FishSpecies.h` caps the reference rate at 80, adds 20, multiplies by `sqrt(23 / draw weight)` for rarity and rounds to the nearest five units.
 
 Press **P** and then **Left Arrow** to jump straight to the [anglerfish](Art/AnglerPortrait.png). Its length includes the glowing lure. Like the beluga, it can appear on any cast with the starter rod.
 
@@ -45,7 +55,7 @@ The artwork ships in `Content/Backpack`. To regenerate it, run `node Tools/PackA
 
 The playable square extends 125 m in each direction from the origin. The lake surface is at Z = 0 and covers roughly three quarters of the square. A continuous snowbank rises above the ice along the shoreline. Distant trees and mountains continue beyond the playable area.
 
-The player starts on the west bank beside a red hut and faces east across the ice. The hut is an exterior landmark. Interiors and recovery are left for future work.
+The player starts on the west bank beside the tackle shop and faces east across the ice. The shop interior shares the lake map, so visiting Maya leaves the lake undisturbed.
 
 ## Drilling
 
@@ -57,18 +67,22 @@ Each 28 cm opening stays for the current session. The ice material reveals the w
 
 Each new game starts with **10 jars of worms**. A cast uses one jar when the hook settles underwater and the wait for a bite begins. A missed bite, an escape, a release or reeling in early still costs that one jar. Invalid targets, canceled swings and the fish preview are free.
 
-The rod prompt and the backpack show the remaining bait. You can finish fishing with the last jar. At **x0** the stack stays visible and you cannot cast again. There is no way to restock during a session yet.
+Check the backpack for remaining bait and the sale value of your catch. You can finish fishing with the last jar. At **x0** the stack stays visible and you need to buy bait before casting again.
 
 Press **F** to take out or put away the rod. Stand still on the ice, aim the centre dot into a drilled hole and **left-click**. The player lifts the rod, swings the bait over the opening and lowers the hook. The float settles on the water with the hook 20 cm below it.
 
-1. **Watch the float.** Four segments track the 20-second search. At 5, 10, 15 and 20 seconds the game checks for a fish, with an independent 35% chance each time. The first success ends the search and a fish swims up to bite. After four misses the line comes back empty, costing one jar in total. This happens on about 18% of uninterrupted casts. Left-clicking while waiting retrieves the line early.
-2. **Set the hook.** When the float dips, the gold marker travels down the meter once in 2.4 seconds. Left-click as it crosses the green middle band. An early, late or missed click loses the fish.
-3. **Reel for 10 seconds.** If the fish is too heavy for your rod, it pulls away and the game shows the required level. Otherwise, left-click at least once per second with the starter rod. Each press refills the bar. It turns gold as it runs low. Faster clicks are safe. Holding the button counts as one press.
+1. **Watch the float.** At 5, 10, 15 and 20 seconds the game checks for a fish, with an independent 35% chance each time. The first success ends the search and a fish swims up to bite. After four misses the line comes back empty, costing one jar in total. This happens on about 18% of uninterrupted casts. Left-clicking while waiting retrieves the line early.
+2. **Set the hook.** When a fish bites, the marker sweeps down the meter in **0.6 seconds**. Aim for the middle and left-click once as it passes through the green band. The band spans 43% to 57% of the meter, giving you 84 milliseconds to strike.
+3. **Fill the reel bar.** The starter rod begins at **5%** and gains **one point per click**. The level 2 rod begins at **10%** and gains **two points per click**. Every half-second costs one point. Holding the button counts as one press. At **100%** you land the fish. At **0%** it swims away. A fish that's too heavy for your rod breaks free after the hook is set.
 4. **Check the catch.** The fish comes up through the hole and wriggles on the line. A kept fish flops on the ice briefly and counts toward the container immediately. Press **B** and select the container to see totals by species. If all ten spaces are occupied, the fish is released back into the hole. Left-click on the hole to try again.
 
 Walking away, jumping or turning away retrieves the line. Opening the backpack, starting the drill or falling through the ice puts the rod away.
 
-The starter rod allows up to one second between presses, including the first gap after setting the hook. A level 2 rod can also land carp, pike, catfish and beluga. Each additional `RodLevel` up to level 5 extends the maximum gap by 0.16 seconds. Only the starter rod is available in play. The meter and backpack use the same timing settings as the fishing logic in `FishingFight.h`.
+Aim for more than two clicks per second on the starter rod or more than one per second on the level 2 rod. The upgrade also lets you land carp, pike, catfish and beluga. The backpack and shop show the gain per click from `FishingFight.h`.
+
+### When the fish move on
+
+Each attempt that spent a jar has a **12% chance** of depleting its hole when it ends, even if you reel in early. A cancelled swing costs nothing and skips this roll. Depleted holes stay empty for the session. Trying one again costs no bait. Use another existing hole or drill on solid ice at least **8 metres** from any depleted hole. You can tune `DepletionChance` and `RestMetres` in `DrillComponent.h`.
 
 ## Thin ice
 
@@ -89,7 +103,9 @@ $project = (Resolve-Path .\IceFishing.uproject).Path
 
 The test checks the starting surface, four boundaries and the walk from shore onto ice and back. To capture the starting view, return view and aerial overview, replace `-NullRHI` with `-RenderOffscreen -dx11 -LakePhotos -windowed -ResX=1600 -ResY=900`. Screenshots go to `Saved/Screenshots`.
 
-Use `Automation RunTests IceFishing.` in the rendered command to include the backpack, drilling, fishing, thin ice and forest tests. The backpack tests exercise grid placement, storage capacity, popup input and returning control to the player. The drilling test checks placement, cancellation, multiple holes and walking over a bore. `IceFishing.Fishing.RodAndHook` checks the rod controls, targeting, hook motion and depth, retrieval, stowing, landing and storing the selected species, losing a fish and releasing a catch when the container is full. `IceFishing.Fishing.Timing` checks hook timing, click intervals, rod levels and the ten-second finish. The thin ice test checks plate placement, backing away, breaking through, keeping gear and running into an existing hole.
+Use `Automation RunTests IceFishing.` in the rendered command to include the backpack, drilling, fishing, thin ice and forest tests. The backpack tests exercise grid placement, storage capacity, popup input and returning control to the player. The drilling test checks placement, cancellation, multiple holes and walking over a bore. `IceFishing.Fishing.RodAndHook` checks the rod controls, targeting, hook motion and depth, retrieval, stowing, landing and storing the selected species, losing a fish and releasing a catch when the container is full. `IceFishing.Fishing.Timing` checks the hook window, half-second drain, rod strength, delayed frames and both ends of the reel bar. The thin ice test checks plate placement, backing away, breaking through, keeping gear and running into an existing hole.
+
+`IceFishing.Shop.Market` checks purchases, stock limits, sales and insufficient funds. `IceFishing.Shop.Visit` walks to the hut, checks both entrances, trades at the counter and equips the upgraded rod outside. With `-LakePhotos`, see `Saved/Screenshots/Windows/Shop*.png`.
 
 ## Forest detail
 
@@ -133,3 +149,15 @@ python Tools\textures.py
 ```
 
 Geometry is authored in metres and converted to Unreal centimetres on import. The assembly script reuses existing assets and refuses to replace an existing map.
+
+### Shop assets
+
+With the lake materials in place, the following commands generate the room, Maya, signs, upgraded tackle and catalogue art. They require NumPy, Node with sharp, and the ten Blender projects in `Art`. The shop importer skips packages that already exist.
+
+```powershell
+python Tools\geometry.py
+python Tools\shop_art.py
+node Tools\PackArt.cjs
+& $blender -b --factory-startup --python-exit-code 1 --python Tools/shop_icons.py
+& "$engine\Binaries\Win64\UE4Editor-Cmd.exe" $project /Engine/Maps/Entry -run=pythonscript "-script=$PWD\Tools\import_shop.py" -NullRHI -unattended -nop4
+```

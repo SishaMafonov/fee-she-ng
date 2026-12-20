@@ -75,6 +75,11 @@ const rod=line("M12 518 L13 413 L14 306 L17 16",ink,5)
   +rect(5,435,16,6,1,cream,ink,1)+reel;
 art("Rod",54,532,rod,3);
 art("RodDetail",300,170,group("translate(112 82) rotate(63) scale(1.6) translate(-19 -425)",rod),3);
+const pro=rod.replaceAll("#d69351","#21b6a6").replaceAll("#9a552b","#145659")
+  .replaceAll("#e77836","#25c4bf").replaceAll(slate,"#0b666b")
+  +rect(4,453,17,3,1,orange)+rect(4,459,17,3,1,orange);
+art("Rod2",54,532,pro,3);
+art("RodDetail2",300,170,group("translate(112 82) rotate(63) scale(1.6) translate(-19 -425)",pro),3);
 const drill = line("M161 16 H202 V55 H242 V36 H285",ink,12)
   +line("M161 16 H202 V55 H242 V36 H285",ice,6)
   +rect(258,25,33,20,6,slate,ink,3)+rect(261,28,26,4,2,"#527984")

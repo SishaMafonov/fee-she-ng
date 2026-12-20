@@ -33,11 +33,13 @@ public:
 
     bool IsEquipped() const { return Equipped; }
     bool HasLineOut() const { return State != ELine::Idle; }
+    bool AttemptInProgress() const { return State==ELine::Lowering || State==ELine::Fishing; }
     UFUNCTION(BlueprintPure, Category="Fishing")
     bool IsFishing() const { return State == ELine::Fishing && Hole.IsValid(); }
     AFishingHole* CurrentHole() const { return Hole.Get(); }
     FVector HookPosition() const;
     FString Prompt() const;
+    UTexture2D* PromptIcon() const;
     const FFishingFight* Encounter() const { return IsFishing() ? &Fight : nullptr; }
 #if WITH_DEV_AUTOMATION_TESTS
     TArray<int32> TestRolls;
@@ -51,10 +53,14 @@ private:
     float Cast = 0.f;
     float HintUntil = 0.f;
     FString Feedback;
+    FName FeedbackIcon;
     FFishingFight Fight;
     float LandedAt = 0.f;
     bool Kept = false;
     void UpdateFight(float Now, bool Click);
+    int32 RollPercent();
+    void FinishAttempt(FFishingFight::EResult Outcome);
+    FString EmptyBaitHint() const;
     FVector Footing;
     TWeakObjectPtr<AFishingHole> Hole;
     UPROPERTY()

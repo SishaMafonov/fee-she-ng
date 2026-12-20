@@ -1,13 +1,16 @@
 #include "DrillComponent.h"
 #include "FishingFight.h"
+#include "Engine/World.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
-#include "Engine/World.h"
+#include "Engine/Texture2D.h"
 
 void ADrillHUD::DrawFight(const FFishingFight& Fight)
 {
+    using Phase = FFishingFight::EPhase;
+    if (Fight.Phase!=Phase::Biting && Fight.Phase!=Phase::Reeling) return;
     const float S = FMath::Min(Canvas->SizeY/900.f, Canvas->SizeX/1180.f);
-    const float X = Canvas->SizeX*.5f-246*S, Y = Canvas->SizeY*.5f;
+    const float X = Canvas->SizeX*.5f-264*S, Y = Canvas->SizeY*.5f;
     const float Now = GetWorld()->TimeSeconds;
     const FLinearColor Ink(.006f,.023f,.042f), Rim(.09f,.23f,.27f), Mint(.08f,.96f,.53f);
     const FLinearColor White(.92f,.98f,1), Gold(1,.52f,.065f), Dim(.43f,.64f,.69f);
@@ -32,7 +35,6 @@ void ADrillHUD::DrawFight(const FFishingFight& Fight)
         Disc(A-(W-H)*.5f,B,H*.5f,C);
         Disc(A+(W-H)*.5f,B,H*.5f,C);
     };
-    const FString Pace = FString::Printf(TEXT("Click every %g s or faster"),Fight.MaxGap);
     if (Fight.Phase == FFishingFight::EPhase::Biting)
     {
         constexpr float Range = 300.f;
@@ -60,50 +62,76 @@ void ADrillHUD::DrawFight(const FFishingFight& Fight)
         Rect(0,Marker,70,5,Hit ? White : Gold);
         Disc(0,Marker,8,Ink);
         Disc(0,Marker,5,Hit ? White : Gold);
-        Pill(0,200,302,56,Ink);
-        Label(TEXT("Hook in green"),0,188,1.42f,White);
-        Label(TEXT("Then keep left-clicking"),0,211,1.22f,Dim);
+        Pill(0,200,230,42,Ink);
+        Label(TEXT("Click in the green"),0,199,1.55f,White);
         return;
     }
 
-    // The outer ring counts down the entire fight. The short bar resets per click.
-    const float Remaining = FMath::Max(0.f,Fight.HookedAt+Fight.FightSeconds-Now);
-    const float Gap = Now-Fight.LastClick;
-    const float Left = FMath::Clamp(1.f-Gap/Fight.MaxGap,0.f,1.f);
-    Disc(0,-33,90,Ink);
-    for (int32 I=0; I<60; ++I)
+    // The bar and number read the same integer that decides the catch.
+    const FLinearColor Fill = Fight.Progress<=20 ? FLinearColor(1,.17f,.08f) : Mint;
+    Rect(0,0,368,108,Ink);
+    Rect(0,0,332,144,Ink);
+    for (float Side : {-166.f,166.f})
+        for (float Edge : {-54.f,54.f}) Disc(Side,Edge,18,Ink);
+    Label(TEXT("REEL IN"),-99,-41,1.8f,Gold);
+    Label(FString::Printf(TEXT("%d%%"),Fight.Progress),116,-41,2.1f,White);
+    Pill(0,0,324,32,Rim);
+    Pill(0,0,320,28,FLinearColor(.015f,.05f,.062f));
+    const float Filled = 3.2f*Fight.Progress;
+    Rect(-160+Filled*.5f,0,Filled,16,Fill);
+    for (int32 I=1; I<10; ++I)
+        Rect(-160+32*I,0,2,I==5 ? 16 : 8,Ink.CopyWithNewOpacity(.45f));
+    Rect(-160+Filled,0,4,22,White);
+    Label(FString::Printf(TEXT("Left click   +%d%%"),Fight.PullForLevel(Fight.RodLevel)),-88,41,1.46f,White);
+    Label(TEXT("Goal   100%"),103,41,1.46f,Mint);
+}
+
+void ADrillHUD::DrawFishingResult(const FString& Text, UTexture2D* Icon)
+{
+    TArray<FString> Lines;
+    Text.ParseIntoArrayLines(Lines);
+    if (!Lines.Num()) return;
+    auto* Font = GEngine->GetLargeFont();
+    const float Scale = FMath::Min(Canvas->SizeY/800.f,Canvas->SizeX/960.f);
+    const FLinearColor Ink(.008f,.026f,.042f), Gold(1.f,.55f,.13f), Mint(.22f,.83f,.65f);
+    const float Padding = 21*Scale, Row = 25*Scale;
+    const auto Size = [Scale](int32 Index) { return Scale*(Index ? 1.48f : 1.94f); };
+    float Width = 0;
+    for (int32 I=0; I<Lines.Num(); ++I)
     {
-        const float Angle = PI*2*I/60;
-        const float DX = FMath::Sin(Angle)*S, DY = -FMath::Cos(Angle)*S;
-        const float R = I%6==0 ? 68 : 73;
-        DrawLine(X+DX*R,Y-33*S+DY*R,X+DX*82,Y-33*S+DY*82,
-            I*Fight.FightSeconds < Remaining*60 ? Gold : Rim,4*S);
+        float W,H;
+        GetTextSize(Lines[I],W,H,Font,Size(I));
+        Width = FMath::Max(Width,W);
     }
-    Label(TEXT("REEL IN"),0,-65,1.28f,Mint);
-    // Draw the tenths display at native resolution, like a digital stopwatch.
-    const auto Digit = [&](int32 Value, float A)
+    const float Badge = Icon ? 88*Scale : 0;
+    const float Height = FMath::Max(Icon ? 94.f : 64.f,40.f+25*Lines.Num())*Scale;
+    const float W = Width+2*Padding+Badge;
+    const float X = (Canvas->SizeX-W)*.5f;
+    const float Y = Canvas->SizeY*.94f-Height;
+    const float R = 15*Scale;
+    // Rounded message card, anchored above the bottom edge of the view.
+    DrawRect(Ink,X+R,Y,W-2*R,Height);
+    for (float Side : {X+R,X+W-R})
     {
-        static constexpr uint8 Segments[] = {0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
-        const uint8 Bits = Segments[Value];
-        if (Bits&1)  Rect(A,-50,15,4,White);
-        if (Bits&2)  Rect(A+9,-42,4,13,White);
-        if (Bits&4)  Rect(A+9,-26,4,13,White);
-        if (Bits&8)  Rect(A,-18,15,4,White);
-        if (Bits&16) Rect(A-9,-26,4,13,White);
-        if (Bits&32) Rect(A-9,-42,4,13,White);
-        if (Bits&64) Rect(A,-34,15,4,White);
-    };
-    const int32 Tenths = FMath::CeilToInt(Remaining*10);
-    const float Shift = Tenths>=100 ? 9 : 0;
-    if (Tenths>=100) Digit(1,-36);
-    Digit(Tenths/10%10,-18+Shift);
-    Disc(Shift,-18,3,White);
-    Digit(Tenths%10,18+Shift);
-    Label(TEXT("SECONDS"),0,0,1.04f,Dim);
-    Pill(0,118,264,94,Ink);
-    Label(Pace,0,96,1.26f,White);
-    Rect(0,123,192,12,Rim);
-    const FLinearColor Cue = Left < .3f ? Gold : Mint;
-    Rect(96*(Left-1),123,192*Left,12,Cue);
-    Label(TEXT("Keep the bar filled"),0,148,1.22f,Cue);
+        DrawRect(Ink,Side-R,Y+R,2*R,Height-2*R);
+        for (float End : {Y+R,Y+Height-R})
+            Canvas->K2_DrawPolygon(nullptr,{Side,End},{R,R},32,Ink);
+    }
+    const float Mid = Y+Height*.5f;
+    if (Icon)
+    {
+        const float CX = X+53*Scale;
+        Canvas->K2_DrawPolygon(nullptr,{CX,Mid},{37*Scale,37*Scale},48,Mint);
+        Canvas->K2_DrawPolygon(nullptr,{CX,Mid},{35*Scale,35*Scale},48,FLinearColor(.025f,.077f,.094f));
+        const float Aspect = float(Icon->GetSizeX())/Icon->GetSizeY();
+        const float IW = FMath::Min(68.f,58.f*Aspect)*Scale;
+        DrawTexture(Icon,CX-IW*.5f,Mid-IW*.5f/Aspect,IW,IW/Aspect,0,0,1,1);
+    }
+    const float Top = Mid-(Lines.Num()-1)*Row*.5f;
+    for (int32 I=0; I<Lines.Num(); ++I)
+    {
+        float TW,TH;
+        GetTextSize(Lines[I],TW,TH,Font,Size(I));
+        DrawText(Lines[I],I ? FLinearColor::White : Gold,X+Padding+Badge,Top+I*Row-TH*.5f,Font,Size(I));
+    }
 }

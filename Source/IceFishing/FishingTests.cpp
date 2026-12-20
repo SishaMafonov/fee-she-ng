@@ -128,8 +128,9 @@ namespace
         FVector Start, SwingPosition;
         FRotator Facing;
         FPackStorage InitialPack;
+        int32 InitialRodLevel = 1;
         FString HookSpecies;
-        float Hooked = 0;
+        float Landed = 0;
         bool FullContainer = false;
         int32 SpareCasts = 0;
         float Next = 0;
@@ -166,6 +167,7 @@ namespace
             auto Restore = [&]() {
                 Rod->TestRolls.Reset();
                 Pawn->Backpack->Storage = InitialPack;
+                Pawn->Backpack->RodLevel = InitialRodLevel;
                 Pawn->Backpack->Close();
                 Rod->Stow();
                 Stand(Start,Facing);
@@ -180,6 +182,8 @@ namespace
             case 0:
                 Start = Pawn->GetActorLocation();
                 InitialPack = Pawn->Backpack->Storage;
+                InitialRodLevel = Pawn->Backpack->RodLevel;
+                Pawn->Backpack->RodLevel = 1;
                 Facing = PC->GetControlRotation();
                 Tap(EKeys::F);
                 Next = Time+.9f;
@@ -226,10 +230,12 @@ namespace
                 SwingPosition = Rod->HookPosition();
                 break;
             case 10:
+                Rod->TestRolls = {12,11};
                 Tap(EKeys::LeftMouseButton);
                 Next = Time+.87f;
                 break;
             case 11:
+                Test.TestTrue(TEXT("No hint during swing"),Rod->Prompt().IsEmpty());
                 Test.TestTrue(TEXT("Selected correct hole"),Rod->CurrentHole()==Bore.Get());
                 Test.TestTrue(TEXT("Bait in motion"),FVector::Dist(SwingPosition,Rod->HookPosition())>10.f);
                 Photo(TEXT("RodSwing"));
@@ -241,6 +247,7 @@ namespace
                 Next = Time+1.f;
                 break;
             case 13:
+                Test.TestTrue(TEXT("No waiting countdown"),Rod->Prompt().IsEmpty());
                 Test.TestEqual(TEXT("First submerged cast"),Jars,9);
                 Test.TestTrue(TEXT("Fishing state"), Rod->IsFishing());
                 Test.TestTrue(TEXT("Bait submerged at hole centre"),
@@ -261,6 +268,8 @@ namespace
                 Next = Time+1.3f;
                 break;
             case 17:
+                Test.TestTrue(TEXT("One roll after withdrawal, none after cancelled swing"),
+                    Rod->TestRolls.Num()==1 && !Bore->IsDepleted());
                 Test.TestEqual(TEXT("Withdrawal costs one, cancelled swing costs nothing"),Jars,9);
                 Test.TestFalse(TEXT("Turning away retrieves line"),Rod->HasLineOut());
                 Tap(EKeys::F);
@@ -280,8 +289,14 @@ namespace
                 Tap(EKeys::F);
                 break;
             case 21:
+                if (FullContainer)
+                {
+                    Rod->Stow();
+                    Pawn->Backpack->RodLevel = 2;
+                    Rod->Toggle();
+                }
                 // First check for the catch, final check for the full-box release.
-                Rod->TestRolls = FullContainer ? TArray<int32>{99,99,99,0,99} : TArray<int32>{0,99};
+                Rod->TestRolls = FullContainer ? TArray<int32>{99,99,99,0,99,11} : TArray<int32>{0,99,12};
                 Tap(EKeys::LeftMouseButton);
                 Next = Time+2.25f;
                 break;
@@ -290,6 +305,7 @@ namespace
                 Test.TestEqual(TEXT("One jar starts the encounter"),Jars,FullContainer ? 0 : 8);
                 const auto* Fight = Rod->Encounter();
                 if (!Test.TestNotNull(TEXT("Waiting for a bite"),Fight)) { Restore(); break; }
+                Test.TestTrue(TEXT("Last jar does not interrupt fishing"),Rod->Prompt().IsEmpty());
                 Test.TestTrue(TEXT("Empty water before first check"),Fight->Checks==0 &&
                     Fight->SpeciesIndex==INDEX_NONE && !CatchMesh->IsVisible());
                 if (!FullContainer) Photo(TEXT("FishWaiting"));
@@ -300,11 +316,12 @@ namespace
             {
                 const auto* Fight = Rod->Encounter();
                 if (!Test.TestNotNull(TEXT("Approach"),Fight)) { Restore(); break; }
+                Test.TestTrue(TEXT("No incoming fish hint"),Rod->Prompt().IsEmpty());
                 Test.TestEqual(TEXT("Checks stop at first fish"),Fight->Checks,FullContainer ? 4 : 1);
                 HookSpecies = SpeciesId(CatchMesh);
                 Test.TestEqual(TEXT("Rare anglerfish at bait"),HookSpecies,FString(TEXT("Angler")));
                 Test.TestTrue(TEXT("Swims toward bait"),Playing(CatchMesh,TEXT("Swim")));
-                Next = Fight->BiteAt+.76f;
+                Next = Fight->BiteAt+.14f;
                 break;
             }
             case 24:
@@ -312,39 +329,45 @@ namespace
                 Test.TestTrue(TEXT("Biting after random wait"),Rod->Encounter()->Phase==FFishingFight::EPhase::Biting);
                 Test.TestTrue(TEXT("Bites the hook"),Playing(CatchMesh,TEXT("Bite")));
                 if (!FullContainer) Photo(TEXT("Bite"));
-                Next = Rod->Encounter()->BiteAt+1.14f;
+                Next = Rod->Encounter()->BiteAt+.26f;
                 break;
             case 25:
-                Tap(EKeys::LeftMouseButton);
-                Next = Time+.85f;
+                Test.TestTrue(TEXT("Float dives with the green band"),Rod->Prompt().IsEmpty() &&
+                    Rod->HookPosition().Z < Bore->WaterPoint().Z-29.f);
+                // Invoke the press handler on this frame. Queuing another input
+                // frame can overshoot the 84 ms band on slower test machines.
+                Rod->Use();
+                Photo(FullContainer ? TEXT("ReelStartLevel2") : TEXT("ReelStart"));
+                Next = Time+.18f;
                 break;
             case 26:
             {
                 const auto* Fight = Rod->Encounter();
-                if (!Test.TestTrue(TEXT("Still hooked during steady clicks"),Fight && Fight->Phase==FFishingFight::EPhase::Reeling))
+                if (!Fight)
                 {
-                    Test.AddError(Rod->Prompt());
-                    Restore();
+                    if (!Test.TestTrue(TEXT("Filled bar lands the fish"),Rod->Prompt().Contains(TEXT("caught an anglerfish"))))
+                    {
+                        Restore();
+                        break;
+                    }
+                    Landed = Time;
+                    Next = Time+1.35f;
                     break;
                 }
-                Hooked = Fight->HookedAt;
-                Test.TestTrue(TEXT("Struggles on line"),Playing(CatchMesh,TEXT("Struggle")));
-                // Once the last press covers the finish, don't schedule another
-                // check of the reeling state on a frame after the catch.
-                if (Time-Hooked<FFishingFight::FightSeconds-.8f)
+                if (!Test.TestTrue(TEXT("Progress rises with repeated presses"),Time-Fight->HookedAt<45.f &&
+                    Fight->Phase==FFishingFight::EPhase::Reeling && Fight->Progress>0 && Fight->Progress<100))
+                    { Restore(); break; }
+                if (!Fight->Clicks)
                 {
-                    Tap(EKeys::LeftMouseButton);
-                    // Schedule from the hook time so frame rounding doesn't accumulate.
-                    Next = Hooked+.85f*(Fight->Clicks+2);
-                    --Step;
+                    Test.TestEqual(TEXT("Rod sets initial reel progress"),Fight->Progress,FullContainer ? 10 : 5);
+                    Test.TestTrue(TEXT("Struggles on line"),Playing(CatchMesh,TEXT("Struggle")));
                 }
-                else
-                {
-                    Test.TestEqual(TEXT("Fish not credited early"),Pawn->Backpack->Storage.Catch().Num(),
-                        FullContainer ? int32(FPackStorage::FishCapacity) : InitialPack.Catch().Num());
-                    Tap(EKeys::LeftMouseButton);
-                    Next = Hooked+11.45f;
-                }
+                Test.TestTrue(TEXT("No early credit"),Pawn->Backpack->Storage.Catch().Num()==
+                    (FullContainer ? int32(FPackStorage::FishCapacity) : InitialPack.Catch().Num()));
+                if (!FullContainer && Fight->Clicks==30) Photo(TEXT("Reeling"));
+                Tap(EKeys::LeftMouseButton);
+                Next = Time+.11f;
+                --Step;
                 break;
             }
             case 27:
@@ -352,18 +375,23 @@ namespace
                 Test.TestEqual(TEXT("Reeling costs no extra jars"),Jars,FullContainer ? 0 : 8);
                 const auto& Fish = Pawn->Backpack->Storage.Catch();
                 Test.TestEqual(TEXT("Same fish from cast to landing"),SpeciesId(CatchMesh),HookSpecies);
+                Test.TestTrue(TEXT("Result names catch"),Rod->Prompt().Contains(TEXT("caught an anglerfish")));
+                Test.TestTrue(TEXT("One depletion draw at landing"),Rod->TestRolls.Num()==0 && Bore->IsDepleted()==FullContainer);
                 if (FullContainer)
                 {
-                    Test.TestTrue(TEXT("Full container releases fish"),Rod->Prompt().Contains(TEXT("released")));
+                    Test.TestTrue(TEXT("Full box, depleted hole and empty bait shown together"),
+                        Rod->Prompt().Contains(TEXT("Full box")) && Rod->Prompt().Contains(TEXT("moved on")) &&
+                        Rod->Prompt().Contains(TEXT("Out of bait")));
+                    Photo(TEXT("HoleDepleted"));
                     Test.TestTrue(TEXT("No extra fish"),Fish.Num()==FPackStorage::FishCapacity);
-                    Next = Hooked+12.72f;
+                    Next = Landed+2.72f;
                     Step = 34;
                     break;
                 }
                 Test.TestTrue(TEXT("Correct species stored"),Fish.Num()==InitialPack.Catch().Num()+1 && Fish.Last()==FName(*HookSpecies));
                 Photo(TEXT("FishCaught"));
                 Test.TestTrue(TEXT("Hanging catch"),Playing(CatchMesh,TEXT("Caught")));
-                Next = Hooked+13.04f;
+                Next = Landed+3.04f;
                 break;
             }
             case 28:
@@ -374,46 +402,45 @@ namespace
                     Test.TestTrue(FString::Printf(TEXT("Tail clears ice at %.1f cm"),TailHeight),TailHeight>0);
                 }
                 Photo(TEXT("FishOnIce"));
-                Next = Hooked+14.2f;
+                Next = Landed+4.2f;
                 break;
             case 29:
                 Test.TestFalse(TEXT("Stored fish hidden"),CatchMesh && CatchMesh->IsVisible());
                 Test.TestFalse(TEXT("Ready for another cast"),Rod->HasLineOut());
                 Test.TestEqual(TEXT("Only one fish awarded"),Pawn->Backpack->Storage.Catch().Num(),InitialPack.Catch().Num()+1);
-                Rod->TestRolls = {0,0};
+                Rod->TestRolls = {0,0,12};
                 Tap(EKeys::LeftMouseButton);
                 Next = Time+2.25f;
                 break;
             case 30:
                 if (!Test.TestNotNull(TEXT("Second encounter"),Rod->Encounter())) { Restore(); break; }
-                Next = Rod->Encounter()->CheckAt(1)+FFishingFight::ApproachSeconds+1.16f;
+                Next = Rod->Encounter()->CheckAt(1)+FFishingFight::ApproachSeconds+.26f;
                 break;
             case 31:
-                Tap(EKeys::LeftMouseButton);
+                Rod->Use();
                 Next = Time+.15f;
                 break;
             case 32:
-                // PNG readback can block the game thread. Capture during the
-                // deliberate pause, outside the successful run of timed presses.
                 if (const auto* Fight = Rod->Encounter())
                 {
                     Test.TestTrue(TEXT("Second fish hooked"),Fight->Phase==FFishingFight::EPhase::Reeling);
-                    if (Time-Fight->HookedAt<4.f)
+                    if (Time-Fight->HookedAt<2.f)
                     {
-                        Tap(EKeys::LeftMouseButton);
-                        Next = Time+.5f;
+                        Next = Fight->HookedAt+2.1f;
                         --Step;
                         break;
                     }
-                    Photo(TEXT("Reeling"));
+                    Test.TestEqual(TEXT("Still hooked with one point left"),Fight->Progress,1);
+                    Photo(TEXT("ReelLow"));
+                    Next = Fight->HookedAt+2.85f;
                 }
-                else Test.AddError(TEXT("Lost second fish before deliberate pause"));
-                Next = Time+.8f;
+                else Test.AddError(TEXT("Lost fish before reaching zero"));
                 break;
             case 33:
                 Test.TestEqual(TEXT("Escaped fish uses one jar"),Jars,7);
                 Test.TestFalse(TEXT("Escaped fish hidden"),CatchMesh && CatchMesh->IsVisible());
-                Test.TestTrue(TEXT("No follow-up click loses fish"),Rod->Prompt().Contains(TEXT("too slow")));
+                Test.TestTrue(TEXT("No follow-up click loses fish"),Rod->Prompt().Contains(TEXT("wiggled free")) &&
+                    Rod->TestRolls.Num()==0 && !Bore->IsDepleted());
                 Test.TestEqual(TEXT("No fish awarded on escape"),Pawn->Backpack->Storage.Catch().Num(),InitialPack.Catch().Num()+1);
                 Next = Time+1.4f;
                 Step = 38;
@@ -421,12 +448,13 @@ namespace
             case 34:
                 Test.TestTrue(TEXT("Released fish dives"),Playing(CatchMesh,TEXT("Swim")));
                 Photo(TEXT("FishRelease"));
-                Next = Hooked+14.2f;
+                Next = Landed+4.2f;
                 break;
             case 35:
                 Test.TestFalse(TEXT("Release ends"),Rod->HasLineOut() || (CatchMesh && CatchMesh->IsVisible()));
                 Tap(EKeys::LeftMouseButton);
-                Test.TestTrue(TEXT("Eleventh cast blocked"),Jars==0 && !Rod->HasLineOut() && Rod->Prompt().Contains(TEXT("Out of bait")));
+                Test.TestTrue(TEXT("Eleventh cast blocked with restock hint"),Jars==0 && !Rod->HasLineOut() &&
+                    Rod->Prompt().Contains(TEXT("Out of bait")) && Rod->Prompt().Contains(TEXT("red hut")));
                 Photo(TEXT("NoBait"));
                 break;
             case 36:
@@ -436,12 +464,15 @@ namespace
                 break;
             case 37:
                 Test.TestTrue(TEXT("Re-equipping cannot refill bait"),Jars==0 && Rod->IsEquipped() && !Rod->HasLineOut());
-                Restore();
+                Test.TestTrue(TEXT("Restock"),Pawn->Backpack->Storage.BuyJars(2));
+                Tap(EKeys::LeftMouseButton);
+                Step = 45;
                 break;
             case 38:
                 // Test four misses, a catfish escape and four early withdrawals.
-                if (SpareCasts==0) Rod->TestRolls = {99,99,99,99};
-                if (SpareCasts==1) Rod->TestRolls = {0,94};
+                if (SpareCasts==0) Rod->TestRolls = {99,99,99,99,12};
+                else if (SpareCasts==1) Rod->TestRolls = {0,94,12};
+                else Rod->TestRolls = {12};
                 Tap(EKeys::LeftMouseButton);
                 Next = Time+2.25f;
                 break;
@@ -456,7 +487,7 @@ namespace
                 }
                 if (SpareCasts==2)
                 {
-                    Next = Rod->Encounter()->CheckAt(1)+FFishingFight::ApproachSeconds+1.16f;
+                    Next = Rod->Encounter()->CheckAt(1)+FFishingFight::ApproachSeconds+.26f;
                     Step = 42;
                     break;
                 }
@@ -472,13 +503,13 @@ namespace
                 break;
             case 40:
                 if (!Test.TestTrue(TEXT("Three misses keep the line out"),Rod->IsFishing() &&
-                    Rod->Encounter()->Checks==3 && !CatchMesh->IsVisible())) { Restore(); break; }
+                    Rod->Encounter()->Checks==3 && !CatchMesh->IsVisible() && Rod->Prompt().IsEmpty())) { Restore(); break; }
                 Photo(TEXT("WaitingForFish"));
                 Next = Rod->Encounter()->StartedAt+20.4f;
                 break;
             case 41:
                 Test.TestTrue(TEXT("Four misses end the attempt"),!Rod->IsFishing() && Rod->TestRolls.Num()==0 &&
-                    Rod->Prompt().Contains(TEXT("No bites")) && Jars==6 && !CatchMesh->IsVisible());
+                    Rod->Prompt().Contains(TEXT("Sneaky fish")) && Jars==6 && !CatchMesh->IsVisible());
                 Photo(TEXT("NoFish"));
                 Next = Time+1.2f;
                 Step = 38;
@@ -486,11 +517,11 @@ namespace
             case 42:
                 Test.TestTrue(TEXT("Catfish can bite on starter rod"),Playing(CatchMesh,TEXT("Bite")) &&
                     SpeciesId(CatchMesh)==TEXT("Catfish"));
-                Tap(EKeys::LeftMouseButton);
+                Rod->Use();
                 break;
             case 43:
                 Test.TestTrue(TEXT("Catfish overpowers the rod"),Rod->IsFishing() &&
-                    Rod->Encounter()->Phase==FFishingFight::EPhase::BreakingFree);
+                    Rod->Encounter()->Phase==FFishingFight::EPhase::BreakingFree && Rod->Prompt().IsEmpty());
                 Photo(TEXT("HeavyFish"));
                 Tap(EKeys::LeftMouseButton);
                 Next = Time+1.6f;
@@ -498,10 +529,51 @@ namespace
             case 44:
                 Test.TestTrue(TEXT("Heavy fish escapes without a catch"),!Rod->IsFishing() && Jars==5 &&
                     Pawn->Backpack->Storage.Catch().Num()==InitialPack.Catch().Num()+1 &&
-                    Rod->Prompt().Contains(TEXT("Catfish escaped")) && Rod->Prompt().Contains(TEXT("level 2")));
+                    Rod->Prompt().Contains(TEXT("Catfish got away")) && Rod->Prompt().Contains(TEXT("level 2")) &&
+                    !Bore->IsDepleted() && Rod->TestRolls.Num()==0);
                 Photo(TEXT("HeavyEscape"));
                 Next = Time+1.2f;
                 Step = 38;
+                break;
+            case 45:
+                Test.TestTrue(TEXT("Depleted hole stays closed without charging bait"),
+                    !Rod->HasLineOut() && Jars==2 && Rod->Prompt().Contains(TEXT("moved on")));
+                Photo(TEXT("EmptyHole"));
+                break;
+            case 46:
+                Tap(EKeys::F);
+                PC->SetControlRotation(FRotator(-58,90,0));
+                break;
+            case 47:
+                Pawn->Drill->Start();
+                Test.TestTrue(TEXT("Turning in place cannot bypass depletion"),
+                    !Pawn->Drill->IsDrilling() && Pawn->Drill->Prompt().Contains(TEXT("8 metres")));
+                Stand(FVector(-9100,-1500,96),FRotator(-58,0,0));
+                Next = Time+1.f;
+                break;
+            case 48:
+                Pawn->Drill->Start();
+                Test.TestTrue(TEXT("Fresh ice allows drilling"),Pawn->Drill->IsDrilling());
+                Next = Time+3.f;
+                break;
+            case 49:
+                if (!Test.TestNotNull(TEXT("New hole"),Pawn->Drill->AimedHole())) { Restore(); break; }
+                Test.TestFalse(TEXT("New hole has fish"),Pawn->Drill->AimedHole()->IsDepleted());
+                Rod->TestRolls = {0,99};
+                Tap(EKeys::F);
+                Tap(EKeys::LeftMouseButton);
+                Next = Time+2.7f;
+                break;
+            case 50:
+                Test.TestTrue(TEXT("Fishing resumes at the new hole"),Rod->IsFishing() && Jars==1);
+                Tap(EKeys::F);
+                break;
+            case 51:
+                Test.TestFalse(TEXT("F stowed the rod"),Rod->IsEquipped());
+                Test.TestEqual(TEXT("Stowing a paid cast rolls exactly once"),Rod->TestRolls.Num(),1);
+                Test.TestTrue(TEXT("Zero roll depletes fresh hole"),
+                    Pawn->Drill->AimedHole() && Pawn->Drill->AimedHole()->IsDepleted());
+                Restore();
                 break;
             default:
                 return true;
@@ -571,35 +643,44 @@ bool FFightTimingTest::RunTest(const FString& Parameters)
             Fight.SpeciesIndex==LakeFish::Draw(SpeciesRoll));
     };
     StartBite(1);
-    TestTrue(TEXT("Before centre"),Fight.Step(Fight.BiteAt+.99f,true,Hit)==Result::Early);
+    TestTrue(TEXT("Halfway through fast sweep"),FMath::IsNearlyEqual(Fight.Sweep(Fight.BiteAt+.3f),.5f,.001f));
+    TestTrue(TEXT("Before green"),Fight.Step(Fight.BiteAt+.257f,true,Hit)==Result::Early);
     StartBite(1);
-    TestTrue(TEXT("After centre"),Fight.Step(Fight.BiteAt+1.4f,true,Hit)==Result::Late);
+    TestTrue(TEXT("Inside top edge"),Fight.Step(Fight.BiteAt+.259f,true,Hit)==Result::Continue && Fight.Phase==Phase::Reeling);
     StartBite(1);
-    TestTrue(TEXT("No click misses bite"),Fight.Step(Fight.BiteAt+2.5f,false,Hit)==Result::Missed);
+    TestTrue(TEXT("Inside bottom edge"),Fight.Step(Fight.BiteAt+.341f,true,Hit)==Result::Continue && Fight.Phase==Phase::Reeling);
+    StartBite(1);
+    TestTrue(TEXT("After green"),Fight.Step(Fight.BiteAt+.343f,true,Hit)==Result::Late);
+    StartBite(1);
+    TestTrue(TEXT("No click misses bite in 0.6 seconds"),Fight.Step(Fight.BiteAt+.6f,false,Hit)==Result::Missed);
     auto Hook = [&](int32 Level)
     {
         StartBite(Level);
-        TestTrue(TEXT("Centre hooks"),Fight.Step(Fight.BiteAt+1.2f,true,Hit)==Result::Continue && Fight.Phase==Phase::Reeling);
+        TestTrue(TEXT("Centre hooks"),Fight.Step(Fight.BiteAt+.3f,true,Hit)==Result::Continue && Fight.Phase==Phase::Reeling);
+        TestEqual(TEXT("Start with five points per rod level"),Fight.Progress,5*Level);
     };
+    for (int32 Level=2; Level<=5; ++Level) Hook(Level);
     Hook(1);
     const float T = Fight.HookedAt;
-    TestEqual(TEXT("One second per click"),Fight.MaxGap,1.f);
-    TestTrue(TEXT("Rapid clicking is safe"),Fight.Step(T+.05f,true,Hit)==Result::Continue);
-    TestTrue(TEXT("Each click renews the full second"),Fight.Step(Fight.LastClick+1,true,Hit)==Result::Continue);
+    TestTrue(TEXT("No early decay"),Fight.Step(T+.49f,false,Hit)==Result::Continue && Fight.Progress==5);
+    TestTrue(TEXT("Half second costs one"),Fight.Step(T+.5f,false,Hit)==Result::Continue && Fight.Progress==4);
+    TestTrue(TEXT("Press adds one"),Fight.Step(T+.5f,true,Hit)==Result::Continue && Fight.Progress==5);
+    TestTrue(TEXT("Delayed frame catches up"),Fight.Step(T+2.01f,false,Hit)==Result::Continue && Fight.Progress==2);
+    TestTrue(TEXT("Press between ticks"),Fight.Step(T+2.49f,true,Hit)==Result::Continue && Fight.Progress==3);
+    TestTrue(TEXT("Press does not reset clock"),Fight.Step(T+2.51f,false,Hit)==Result::Continue && Fight.Progress==2);
     Hook(1);
-    TestTrue(TEXT("Holding mouse loses fish"),Fight.Step(T+1.01f,false,Hit)==Result::TooSlow);
+    TestTrue(TEXT("One point left"),Fight.Step(T+2.49f,false,Hit)==Result::Continue && Fight.Progress==1);
+    TestTrue(TEXT("Zero beats a simultaneous click"),Fight.Step(T+2.5f,true,Hit)==Result::TooSlow && Fight.Progress==0);
     Hook(1);
-    TestTrue(TEXT("Late click cannot rescue fish"),Fight.Step(T+1.01f,true,Hit)==Result::TooSlow);
+    for (int32 I=1; I<=60; ++I)
+        TestTrue(TEXT("Two clicks per second hold steady"),Fight.Step(T+I*.5f,true,Hit)==Result::Continue && Fight.Progress==5);
+    TestTrue(TEXT("Idle after extended fight loses fish"),Fight.Step(T+57.f,false,Hit)==Result::TooSlow && Fight.Progress==0);
     Hook(2);
-    TestTrue(TEXT("Stronger rod allows slower rhythm"),Fight.Step(T+1.1f,true,Hit)==Result::Continue);
-    Hook(1);
-    for (int32 I=1; I<=8; ++I)
-        TestTrue(TEXT("One click per second keeps fish hooked"),Fight.Step(T+I,true,Hit)==Result::Continue);
-    FFishingFight Dropped = Fight;
-    TestTrue(TEXT("Lost before finish despite frame delay"),Dropped.Step(T+10.2f,false,Hit)==Result::TooSlow);
-    TestTrue(TEXT("Last required click"),Fight.Step(T+9.f,true,Hit)==Result::Continue);
-    TestTrue(TEXT("Not caught early"),Fight.Step(T+9.99f,false,Hit)==Result::Continue);
-    TestTrue(TEXT("Finished before delay"),Fight.Step(T+10.2f,true,Hit)==Result::Caught);
+    TestTrue(TEXT("Upgrade adds two"),Fight.Step(T+.2f,true,Hit)==Result::Continue && Fight.Progress==12);
+    TestTrue(TEXT("Upgraded rod still drains"),Fight.Step(T+.5f,false,Hit)==Result::Continue && Fight.Progress==11);
+    for (int32 I=0; I<44; ++I) Fight.Step(T+.5f,true,Hit);
+    TestEqual(TEXT("Just below goal"),Fight.Progress,99);
+    TestTrue(TEXT("Overfill clamps to 100 and lands"),Fight.Step(T+.5f,true,Hit)==Result::Caught && Fight.Progress==100);
 
     int32 SpeciesRoll = 0;
     for (const auto& Entry : LakeFish::Species)
@@ -616,8 +697,11 @@ bool FFightTimingTest::RunTest(const FString& Parameters)
             }
             else
             {
-                for (int32 I=1; I<20; ++I) Fight.Step(T+I*.5f,true,Hit);
-                TestTrue(Entry.Label,Fight.Step(T+10,false,Hit)==Result::Caught);
+                // Four presses per second against two points of drain per second.
+                const int32 Presses = Level==1 ? 189 : 60;
+                for (int32 I=1; I<Presses; ++I)
+                    TestTrue(Entry.Label,Fight.Step(T+I*.25f,true,Hit)==Result::Continue);
+                TestTrue(Entry.Label,Fight.Step(T+Presses*.25f,true,Hit)==Result::Caught && Fight.Progress==100);
             }
         }
         SpeciesRoll += Entry.Weight;

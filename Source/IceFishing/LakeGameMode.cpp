@@ -3,6 +3,8 @@
 #include "DrillComponent.h"
 #include "FishingComponent.h"
 #include "ThinIce.h"
+#include "TackleShop.h"
+#include "Engine/World.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
@@ -52,7 +54,7 @@ void ALakeWalker::SetupPlayerInputComponent(UInputComponent* Input)
     Input->BindAxis("Turn", this, &APawn::AddControllerYawInput);
     Input->BindAxis("LookUp", this, &APawn::AddControllerPitchInput);
     Input->BindAction("Backpack", IE_Pressed, this, &ALakeWalker::ToggleBackpack);
-    Input->BindAction("Drill", IE_Pressed, Drill, &UDrillComponent::Start);
+    Input->BindAction("Drill", IE_Pressed, this, &ALakeWalker::Interact);
     Input->BindAction("Drill", IE_Released, Drill, &UDrillComponent::Cancel);
     Input->BindAction("FishingRod", IE_Pressed, Fishing, &UFishingComponent::Toggle);
     Input->BindAction("Fish", IE_Pressed, Fishing, &UFishingComponent::Use);
@@ -67,14 +69,22 @@ void ALakeWalker::SetupPlayerInputComponent(UInputComponent* Input)
 
 void ALakeWalker::Forward(float Amount) { AddMovementInput(GetActorForwardVector(), Amount); }
 void ALakeWalker::Right(float Amount) { AddMovementInput(GetActorRightVector(), Amount); }
-void ALakeWalker::Run() { if (!Backpack->IsOpen()) GetCharacterMovement()->MaxWalkSpeed = 640.f; }
-void ALakeWalker::Walk() { GetCharacterMovement()->MaxWalkSpeed = 360.f; }
+bool ALakeWalker::InShop() const { return Shop && Shop->IsInside(); }
+void ALakeWalker::Run() { if (!Backpack->IsOpen() && !InShop()) GetCharacterMovement()->MaxWalkSpeed = 640.f; }
+void ALakeWalker::Walk() { GetCharacterMovement()->MaxWalkSpeed = InShop() ? 200.f : 360.f; }
+
+void ALakeWalker::Interact()
+{
+    if (bSubmerged || Backpack->IsOpen()) return;
+    if (Shop && Shop->Interact(this)) Walk();
+    else Drill->Start();
+}
 
 void ALakeWalker::TryJump()
 {
     Drill->Cancel();
     Fishing->Retrieve();
-    if (!Backpack->IsOpen()) Jump();
+    if (!Backpack->IsOpen() && !InShop()) Jump();
 }
 
 void ALakeWalker::ToggleBackpack()
@@ -95,6 +105,7 @@ void ALakeWalker::BeginPlay()
 {
     Super::BeginPlay();
     ShoreStart = GetActorTransform();
+    Shop = GetWorld()->SpawnActor<ATackleShop>(FVector(-10880,-620,-2500),FRotator::ZeroRotator);
 }
 
 void ALakeWalker::FallThroughIce()

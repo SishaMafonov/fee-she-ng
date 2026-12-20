@@ -27,6 +27,9 @@ public:
     class UDrillComponent* Drill;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Equipment")
     class UFishingComponent* Fishing;
+    UPROPERTY()
+    class ATackleShop* Shop;
+    bool InShop() const;
     virtual void BeginPlay() override;
     void FallThroughIce();
     bool IsSubmerged() const { return bSubmerged; }
@@ -36,6 +39,7 @@ private:
     bool bSubmerged = false;
     void ReturnToShore();
     void ToggleBackpack();
+    void Interact();
     void TryJump();
     void Forward(float Amount);
     void Right(float Amount);

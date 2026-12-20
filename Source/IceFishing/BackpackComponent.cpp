@@ -1,5 +1,7 @@
 #include "BackpackComponent.h"
 #include "SBackpack.h"
+#include "SShop.h"
+#include "FishSpecies.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
@@ -69,24 +71,87 @@ bool FPackStorage::StoreFish(FName Species)
     return true;
 }
 
+bool FPackStorage::BuyJars(int32 Count)
+{
+    if (Count<1 || Count>Stock || Count*JarPrice>Cash) return false;
+    Cash -= Count*JarPrice;
+    Stock -= Count;
+    Jars += Count;
+    return true;
+}
+
+bool FPackStorage::UpgradeRod(int32& Level)
+{
+    if (Level!=1 || Cash<RodPrice) return false;
+    Cash -= RodPrice;
+    Level = 2;
+    return true;
+}
+
+int32 FPackStorage::FishCount(FName Species) const
+{
+    int32 Count = 0;
+    for (FName Id : Fish) if (Id==Species) ++Count;
+    return Count;
+}
+
+int32 FPackStorage::CatchValue() const
+{
+    int32 Total = 0;
+    for (const auto& Entry : LakeFish::Species)
+        Total += FishCount(Entry.Id)*Entry.PriceCents();
+    return Total;
+}
+
+int32 FPackStorage::SellOne(FName Species)
+{
+    for (const auto& Entry : LakeFish::Species)
+    {
+        if (Species==FName(Entry.Id) && Fish.RemoveSingle(Species))
+        {
+            Cash += Entry.PriceCents();
+            return Entry.PriceCents();
+        }
+    }
+    return 0;
+}
+
+int32 FPackStorage::SellAll()
+{
+    const int32 Total = CatchValue();
+    if (Total)
+    {
+        for (const auto& Entry : LakeFish::Species) Fish.Remove(FName(Entry.Id));
+        Cash += Total;
+    }
+    return Total;
+}
+
 UBackpackComponent::UBackpackComponent()
 {
     for (const TCHAR* Name : {TEXT("Panel"), TEXT("Cooler"), TEXT("Rod"), TEXT("RodDetail"),
                               TEXT("Drill"), TEXT("DrillDetail"), TEXT("Tile"), TEXT("Outline"),
-                              TEXT("Bait"), TEXT("BaitEmpty")})
+                              TEXT("Bait"), TEXT("BaitEmpty"), TEXT("Rod2"), TEXT("RodDetail2")})
     {
         ConstructorHelpers::FObjectFinder<UTexture2D> Asset(*(FString(TEXT("/Game/Backpack/")) + Name));
         if (Asset.Succeeded()) Textures.Add(FName(Name), Asset.Object);
     }
+    for (const auto& Entry : LakeFish::Species)
+    {
+        const FString Name = FString(TEXT("Icon")) + Entry.Id;
+        ConstructorHelpers::FObjectFinder<UTexture2D> Asset(*(FString(TEXT("/Game/Backpack/")) + Name));
+        if (Asset.Succeeded()) Textures.Add(FName(Entry.Id),Asset.Object);
+    }
 }
 
-void UBackpackComponent::Open(APlayerController* Player)
+void UBackpackComponent::Open(APlayerController* Player, bool Catalogue)
 {
     auto* Client = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
     if (IsOpen() || !Client || !Player || !Player->IsLocalController()) return;
     User = Player;
     Viewport = Client;
-    Window = SNew(SBackpack).Backpack(this);
+    if (Catalogue) Window = SNew(SShop).Backpack(this);
+    else Window = SNew(SBackpack).Backpack(this);
     Client->AddViewportWidgetContent(Window.ToSharedRef(), 20);
     Player->SetIgnoreMoveInput(true);
     Player->SetIgnoreLookInput(true);

@@ -47,6 +47,7 @@ void SBackpack::Construct(const FArguments& Args)
 {
     Pack = Args._Backpack;
     for (FName Key : {FName("Panel"), FName("Cooler"), FName("Rod"), FName("RodDetail"),
+                      FName("Rod2"), FName("RodDetail2"),
                       FName("Drill"), FName("DrillDetail"), FName("Tile"), FName("Outline"),
                       FName("Bait"), FName("BaitEmpty")})
     {
@@ -160,6 +161,8 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
         ESlateDrawEffect::None, FLinearColor(.006f,.015f,.026f,.66f));
     Image("Panel", 0,0,1000,762);
     Label(TEXT("Backpack"), 102,29,30,White);
+    Label(TEXT("WALLET"),668,46,12,Muted);
+    Label(FPackStorage::Money(Storage.Balance()),754,38,19,Gold);
     if (CloseBox.ContainsPoint(Pointer)) Image("Outline",913,34,40,40,Gold);
     Label(TEXT("STORAGE"), 48,105,12,Muted);
     Label(FString::Printf(TEXT("%d / 100"), Storage.UsedCells()), 517,103,13,White);
@@ -175,12 +178,12 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
         Image("Outline",X-1,Y-1,W+2,H+2,Border.CopyWithNewOpacity(Opacity));
         const auto Tint = FLinearColor::White.CopyWithNewOpacity(Opacity);
         if (Item == EPackItem::Rod)
-            Image("Rod",X+1,Y+4,50,H-8,Tint);
+            Image(Pack->RodLevel>=2 ? "Rod2" : "Rod",X+1,Y+4,50,H-8,Tint);
         else if (Item == EPackItem::Bait)
         {
             const int32 Count = Storage.BaitCount();
             Image(JarArt,X+5,Y+1,36,42,Tint);
-            const float Badge = Count>=10 ? 32.f : 24.f;
+            const float Badge = Count>=100 ? 41.f : Count>=10 ? 32.f : 24.f;
             Image("Tile",X+W-Badge,Y+H-19,Badge,19,Color(TEXT("091C26")).CopyWithNewOpacity(.96f*Opacity));
             Label(FString::Printf(TEXT("x%d"),Count),X+W-Badge+4,Y+H-19,11,
                   (Count ? White : Gold).CopyWithNewOpacity(Opacity));
@@ -210,8 +213,7 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
         for (const auto& Entry : LakeFish::Species)
         {
             const FName Id(Entry.Id);
-            int32 Count = 0;
-            for (FName Name : Storage.Catch()) if (Name==Id) ++Count;
+            const int32 Count = Storage.FishCount(Id);
             if (!Count) continue;
             const float X = 631+(Index/5)*163, Y = 163+(Index%5)*32;
             Label(FString::FromInt(Count),X,Y,12,Aqua);
@@ -222,20 +224,23 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
     else if (Cooler) Image("Cooler",677,158,214,150);
     else if (Bait) Image(JarArt,712,148,144,168);
     else if (Drill) Image("DrillDetail",632,159,304,172);
-    else Image("RodDetail",616,140,336,198);
+    else Image(Pack->RodLevel>=2 ? "RodDetail2" : "RodDetail",616,140,336,198);
 
     Label(Bait ? TEXT("Jar of worms") : Drill ? TEXT("Ice drill") : Cooler ? TEXT("Fish container") :
           Pack->RodLevel==1 ? TEXT("Simple fishing rod") : TEXT("Fishing rod"),
           640,354,20,White);
     if (Bait)
-        Label(Storage.BaitCount() ? TEXT("Uses one jar per cast.") : TEXT("Out of bait. You need more worms."),
+        Label(Storage.BaitCount() ? TEXT("Uses one jar per cast.") :
+              Storage.BaitStock() ? TEXT("Buy more worms at the red hut.") : TEXT("The shop has sold out."),
               640,399,13,Storage.BaitCount() ? Muted : Gold,false);
     else
         Label(Drill ? TEXT("Always carried with you.") : Cooler ? TEXT("Keeps your catch on the ice.") :
-          FString::Printf(TEXT("Click every %g s or faster."),
-            FFishingFight::MaxGapForLevel(Pack->RodLevel)),640,399,13,Muted,false);
+          FString::Printf(TEXT("Start at %d%%   /   +%d%% per click"),
+            FFishingFight::StartForLevel(Pack->RodLevel),FFishingFight::PullForLevel(Pack->RodLevel)),640,399,13,Muted,false);
     if (Selected == EPackItem::Rod)
         Label(Pack->RodLevel==1 ? TEXT("Light fish only") : TEXT("Light and heavy fish"),640,421,12,Gold);
+    if (Cooler && Storage.Catch().Num())
+        Label(TEXT("Sell at the red hut for ")+FPackStorage::Money(Storage.CatchValue()),640,421,12,Gold);
     if (Bait)
     {
         Label(TEXT("JARS LEFT"),640,468,11,Muted);

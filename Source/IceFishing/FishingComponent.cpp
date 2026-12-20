@@ -41,6 +41,7 @@ UFishingComponent::UFishingComponent()
     PrimaryComponentTick.bStartWithTickEnabled = false;
     PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
     for (const TCHAR* Name : {TEXT("AnglerRod"),TEXT("AnglerSpool"),TEXT("RightMitten"),TEXT("LeftMitten"),
+                              TEXT("AnglerRod2"),TEXT("AnglerSpool2"),
                               TEXT("FishingLine"),TEXT("FishingFloat"),TEXT("BaitedHook")})
     {
         ConstructorHelpers::FObjectFinder<UStaticMesh> Asset(*(FString(TEXT("/Game/Winter/"))+Name));
@@ -135,6 +136,7 @@ void UFishingComponent::PreviousFish()
 
 void UFishingComponent::TogglePreview()
 {
+    if (Walker->InShop()) return;
     if (Preview) { Stow(); return; }
     if (HasLineOut() || Walker->Backpack->IsOpen() || Walker->IsSubmerged() || Walker->Drill->IsDrilling()) return;
     Stow();
@@ -163,6 +165,7 @@ void UFishingComponent::PosePreview(const FTransform& Eye, float Time)
 
 void UFishingComponent::Toggle()
 {
+    if (Walker->InShop()) return;
     if (Preview) Stow();
     if (Equipped)
     {
@@ -170,12 +173,16 @@ void UFishingComponent::Toggle()
         return;
     }
     if (Walker->IsSubmerged() || Walker->Backpack->IsOpen() || Walker->Drill->IsDrilling()) return;
+    const bool Strong = Walker->Backpack->RodLevel>=2;
+    Rod->SetStaticMesh(Art.FindChecked(Strong ? TEXT("AnglerRod2") : TEXT("AnglerRod")));
+    Reel->SetStaticMesh(Art.FindChecked(Strong ? TEXT("AnglerSpool2") : TEXT("AnglerSpool")));
     Equipped = true;
     SetComponentTickEnabled(true);
 }
 
 void UFishingComponent::Stow()
 {
+    if (State==ELine::Fishing) FinishAttempt(FFishingFight::EResult::Withdraw);
     if (Preview) Fish->SetWorldScale3D(FVector::OneVector);
     Preview = false;
     Animate(EMotion::Count);
@@ -212,8 +219,14 @@ void UFishingComponent::Use()
         return;
     }
     auto* Aim = Walker->Drill->AimedHole();
+    if (Aim && Aim->IsDepleted())
+    {
+        HintUntil = 0.f;
+        return;
+    }
     if (!Aim || Walker->GetVelocity().SizeSquared2D()>25.f)
     {
+        FeedbackIcon = NAME_None;
         Feedback = TEXT("Stand still and aim into a drilled hole");
         HintUntil = GetWorld()->TimeSeconds + 1.6f;
         return;
@@ -224,57 +237,88 @@ void UFishingComponent::Use()
     HintUntil = 0.f;
 }
 
+int32 UFishingComponent::RollPercent()
+{
+#if WITH_DEV_AUTOMATION_TESTS
+    if (TestRolls.Num())
+    {
+        const int32 Value = TestRolls[0];
+        TestRolls.RemoveAt(0);
+        return Value;
+    }
+#endif
+    return FMath::RandHelper(100);
+}
+
 void UFishingComponent::UpdateFight(float Now, bool Click)
 {
-    using Result = FFishingFight::EResult;
-    const Result Outcome = Fight.Step(Now,Click,[this]()
-    {
-#if WITH_DEV_AUTOMATION_TESTS
-        if (TestRolls.Num())
-        {
-            const int32 Value = TestRolls[0];
-            TestRolls.RemoveAt(0);
-            return Value;
-        }
-#endif
-        return FMath::RandHelper(100);
-    });
+    const auto Outcome = Fight.Step(Now,Click,[this]() { return RollPercent(); });
     if (Fight.SpeciesIndex != INDEX_NONE) SelectSpecies(Fight.SpeciesIndex);
+    if (Outcome != FFishingFight::EResult::Continue) FinishAttempt(Outcome);
+}
+
+// Leaving Fishing is the single point at which a paid cast can exhaust its hole.
+void UFishingComponent::FinishAttempt(FFishingFight::EResult Outcome)
+{
+    using Result = FFishingFight::EResult;
+    check(State==ELine::Fishing);
+    State = ELine::Retrieving;
+    const float Now = GetWorld()->TimeSeconds;
+    auto& Box = Walker->Backpack->Storage;
+    FeedbackIcon = TEXT("BaitEmpty");
     switch (Outcome)
     {
-        case Result::Continue: return;
-        case Result::Withdraw: Retrieve(); return;
-        case Result::NoFish: Feedback = TEXT("No bites this time   /   Bait lost"); break;
+        case Result::Withdraw:
+            Feedback = TEXT("Hook's back! The worm stayed for a swim.");
+            break;
+        case Result::NoFish:
+            Feedback = TEXT("Sneaky fish!\nYour worm vanished without a single wiggle!");
+            break;
         case Result::TooHeavy:
         {
             const auto& Entry = LakeFish::Species[SpeciesIndex];
-            Feedback = FString::Printf(TEXT("%s escaped!   /   Needs a level %d rod"),Entry.Label,Entry.MinRodLevel);
+            FeedbackIcon = Entry.Id;
+            Feedback = FString::Printf(TEXT("%s got away!\nBring a level %d rod for this big one."),Entry.Label,Entry.MinRodLevel);
             break;
         }
-        case Result::Early: Feedback = TEXT("Too early!   Click in the green zone"); break;
-        case Result::Late: Feedback = TEXT("Too late!   Click in the green zone"); break;
-        case Result::Missed: Feedback = TEXT("Missed the bite"); break;
-        case Result::TooSlow: Feedback = TEXT("Fish escaped   /   Clicks too slow"); break;
+        case Result::Early:
+            Feedback = TEXT("Whoops, too soon!\nClick when the marker reaches the green!");
+            break;
+        case Result::Late:
+        case Result::Missed:
+            Feedback = TEXT("That fish was quick!\nCatch the marker in the green next time!");
+            break;
+        case Result::TooSlow:
+            FeedbackIcon = LakeFish::Species[SpeciesIndex].Id;
+            Feedback = TEXT("It wiggled free!\nKeep clicking to fill the bar!");
+            break;
         case Result::Caught:
         {
             State = ELine::Landed;
             LandedAt = Now;
-            auto& Box = Walker->Backpack->Storage;
             const auto& Entry = LakeFish::Species[SpeciesIndex];
+            FeedbackIcon = Entry.Id;
             Kept = Box.StoreFish(Entry.Id);
-            Feedback = Kept
-                ? FString::Printf(TEXT("%s caught!    /    %d of %d stored"), Entry.Label, Box.Catch().Num(), FPackStorage::FishCapacity)
-                : FString::Printf(TEXT("Container full   /   %s released"),Entry.Label);
-            HintUntil = Now + 3.6f;
-            return;
+            const FString Name = FString(Entry.Label).ToLower();
+            const TCHAR* Article = FString(TEXT("aeiou")).Contains(Name.Left(1)) ? TEXT("an") : TEXT("a");
+            Feedback = FString::Printf(TEXT("Woohoo! You caught %s %s!"),Article,*Name);
+            if (!Kept) Feedback += TEXT("\nFull box! Back it goes. Sell some fish to Maya.");
+            break;
         }
+        default: checkNoEntry(); return;
     }
-    HintUntil = Now + (Outcome==Result::TooHeavy ? 3.6f : 2.4f);
-    Retrieve();
+    if (Hole.IsValid())
+    {
+        Hole->FinishAttempt(RollPercent());
+        if (Hole->IsDepleted()) Feedback += TEXT("\n")+AFishingHole::MoveHint();
+    }
+    if (!Box.BaitCount()) Feedback += TEXT("\n")+EmptyBaitHint();
+    HintUntil = Now + 4.5f;
 }
 
 void UFishingComponent::Retrieve()
 {
+    if (State == ELine::Fishing) FinishAttempt(FFishingFight::EResult::Withdraw);
     if (State == ELine::Landed) Cast = 0;
     if (HasLineOut()) State = ELine::Retrieving;
 }
@@ -289,22 +333,26 @@ FString UFishingComponent::Prompt() const
     if (Preview)
         return FString::Printf(TEXT("%d/%d   %s   /   %s      Arrows   Fish      Click   Motion      P   Close"),
             SpeciesIndex+1,LakeFish::Count,LakeFish::Species[SpeciesIndex].Label,MotionNames[int32(Motion)]);
+    if (AttemptInProgress()) return FString();
     if (GetWorld()->TimeSeconds < HintUntil) return Feedback;
-    const int32 Jars = Walker->Backpack->Storage.BaitCount();
-    if (IsFishing())
-    {
-        if (Fight.Phase==FFishingFight::EPhase::BreakingFree)
-            return FString::Printf(TEXT("%s!   Too heavy for this rod"),LakeFish::Species[SpeciesIndex].Label);
-        if (Fight.Phase==FFishingFight::EPhase::Approaching) return TEXT("Fish spotted!   Wait for the bite");
-        const int32 Seconds = FMath::Max(0,FMath::CeilToInt(Fight.CheckAt(Fight.CheckCount)-GetWorld()->TimeSeconds));
-        const FString Bait = Jars ? FString::Printf(TEXT("Bait x%d"),Jars) : FString(TEXT("Last bait"));
-        return FString::Printf(TEXT("%ds left    /    %s    /    Left click   Reel in"),Seconds,*Bait);
-    }
     if (HasLineOut()) return FString();
-    if (!Jars) return TEXT("Out of bait   /   You need more worms to fish");
-    if (Walker->Drill->AimedHole() && Walker->GetVelocity().SizeSquared2D()<=25.f)
-        return FString::Printf(TEXT("Left click   Lower hook     /     Bait x%d"),Jars);
+    if (!Walker->Backpack->Storage.BaitCount()) return EmptyBaitHint();
+    const auto* Aim = Walker->Drill->AimedHole();
+    if (Aim && Aim->IsDepleted()) return AFishingHole::MoveHint();
     return FString();
+}
+
+FString UFishingComponent::EmptyBaitHint() const
+{
+    return Walker->Backpack->Storage.BaitStock()
+        ? TEXT("Out of bait! Maya has more worms at the red hut.")
+        : TEXT("Out of bait! Even Maya's jars are empty.");
+}
+
+UTexture2D* UFishingComponent::PromptIcon() const
+{
+    if (GetWorld()->TimeSeconds < HintUntil) return Walker->Backpack->Art(FeedbackIcon);
+    return Walker->Backpack->Storage.BaitCount() ? nullptr : Walker->Backpack->Art("BaitEmpty");
 }
 
 void UFishingComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
@@ -382,10 +430,10 @@ void UFishingComponent::Pose(const FTransform& Eye, float Time)
     const float Display = Landed ? Ease(.4f,1.f,Age) * Cast : 0;
     const float Turn = Reeling ? Ease(0,.12f,Time-Fight.LastClick) : 0;
     const float Pull = Reeling ? 2.f+2.6f*FMath::Sin(Turn*PI)+.7f*FMath::Sin(Time*15) : 0;
-    const float Tug = Biting ? .5f+.5f*FMath::Sin((Time-Fight.BiteAt)*18) : 0;
+    const float Tug = Biting ? Fight.Tug(Time) : 0;
     const FVector Grip(39+Reach*4,21+Reach*2,-14.5f+Bob+Lift*2-3*Reach-28*Raise+Pull*.37f);
     // Finish just above and to the right of the float, leaving the bore visible.
-    const FRotator Aim(17+Lift*11+Bob+4*Reach-26*Raise+Pull-2*Tug+10*Display,
+    const FRotator Aim(17+Lift*11+Bob+4*Reach-26*Raise+Pull-7*Tug+10*Display,
                        -41+29*Reach-24*Display,-3+Lift*5);
     const FTransform Frame = FTransform(Aim,Grip)*Eye;
     Rod->SetWorldTransform(Frame);
@@ -407,7 +455,7 @@ void UFishingComponent::Pose(const FTransform& Eye, float Time)
         const float Align = Landed ? 0 : Ease(.17f,.68f,Cast);
         const float Sink = Ease(.68f,1.f,Cast);
         Bait = FMath::Lerp(Bait, Water+FVector(0,0,24-44*Sink),Align);
-        Bait.Z -= 3.9f*Tug;
+        Bait.Z -= 19.f*Tug;
         if (Reeling)
         {
             Bait += FVector(3*FMath::Sin(Time*6),3*FMath::Cos(Time*8),Pull*.68f-3);
@@ -421,8 +469,7 @@ void UFishingComponent::Pose(const FTransform& Eye, float Time)
             const float Until = Fight.BiteAt-Time;
             const float Approach = Ease(0,Fight.ApproachSeconds,Until);
             const float SinkAngle = Reeling ? Ease(0,.55f,Time-Fight.HookedAt) : 0;
-            const float Settle = FFishingFight::FightSeconds;
-            const float Thrash = Reeling ? (1-Ease(Settle-1.1f,Settle,Time-Fight.HookedAt))*FMath::Sin(10*Time) : 0;
+            const float Thrash = Reeling ? (1-Ease(88,100,Fight.Progress))*FMath::Sin(10*Time) : 0;
             // A heavy fish tugs, turns nose down, then swims out of sight.
             const float Escape = Escaping ? Ease(.65f,Fight.EscapeSeconds,Time-Fight.HookedAt) : 0;
             const FVector Nose = Bait + Approach*(Forward*(17+2*Bob)-Right*7)
@@ -473,7 +520,8 @@ void UFishingComponent::Pose(const FTransform& Eye, float Time)
             }
         }
     }
-    const bool Baited = !Escaping && (IsFishing() || Walker->Backpack->Storage.BaitCount()>0);
+    const bool Baited = !Escaping && (IsFishing() ||
+        ((State==ELine::Idle || State==ELine::Lowering) && Walker->Backpack->Storage.BaitCount()>0));
     Hook->SetVisibility(!OnHook && Baited);
     Leader->SetVisibility(Baited || OnHook);
     const FRotator Face(0,Eye.Rotator().Yaw+92,0);

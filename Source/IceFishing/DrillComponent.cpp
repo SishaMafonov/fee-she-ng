@@ -1,6 +1,7 @@
 #include "DrillComponent.h"
 #include "BackpackComponent.h"
 #include "LakeGameMode.h"
+#include "TackleShop.h"
 #include "FishingComponent.h"
 #include "ThinIce.h"
 #include "Components/AudioComponent.h"
@@ -158,17 +159,19 @@ UDrillComponent::ESpot UDrillComponent::Inspect(FVector& Point, AFishingHole** O
     Point = Hit.ImpactPoint;
     Point.Z = 0;
     bool NearHole = false;
+    bool NearDepleted = false;
     for (TActorIterator<AFishingHole> It(GetWorld()); It; ++It)
     {
         const float DistSq = FVector::DistSquared2D(It->GetActorLocation(), Point);
         if (DistSq <= FMath::Square(14.f))
         {
             if (OutHole) *OutHole = *It;
-            return ESpot::Hole;
+            return It->IsDepleted() ? ESpot::Depleted : ESpot::Hole;
         }
+        NearDepleted |= It->IsDepleted() && DistSq < FMath::Square(AFishingHole::RestMetres*100.f);
         NearHole |= DistSq < FMath::Square(105.f);
     }
-    if (NearHole) return ESpot::TooClose;
+    if (NearHole && !NearDepleted) return ESpot::TooClose;
     if (Walker->Backpack->DrillLevel < 1) return ESpot::NoDrill;
     if (FVector::DistSquared2D(Walker->GetActorLocation(), Point)<FMath::Square(52.f))
         return ESpot::AimLower;
@@ -178,6 +181,7 @@ UDrillComponent::ESpot UDrillComponent::Inspect(FVector& Point, AFishingHole** O
         if (FVector::DistSquared2D(It->GetActorLocation(),Point)<FMath::Square(480.f) ||
             Walker->GetMovementBase()==It->Surface) return ESpot::Weak;
     }
+    if (NearDepleted) return ESpot::Depleted;
     if (GetWorld()->LineTraceTestByChannel(Point-FVector(0,0,2),Point-FVector(0,0,55),ECC_Visibility,Params))
         return ESpot::Shallow;
     if (Walker->GetVelocity().SizeSquared2D()>FMath::Square(5.f)) return ESpot::Moving;
@@ -202,6 +206,7 @@ void UDrillComponent::Start()
         case ESpot::AimLower: Message(TEXT("Aim down at the ice in front of you")); return;
         case ESpot::Weak: Message(TEXT("Weak ice  /  Move to solid ice")); return;
         case ESpot::Hole: Message(TEXT("Fishing hole")); return;
+        case ESpot::Depleted: Message(*AFishingHole::MoveHint()); return;
         case ESpot::TooClose: Message(TEXT("Too close to a fishing hole")); return;
         case ESpot::Shallow: Message(TEXT("Too shallow  /  Move farther out")); return;
         case ESpot::Moving: Message(TEXT("Stand still to drill")); return;
@@ -271,6 +276,7 @@ FString UDrillComponent::Prompt() const
         case ESpot::Ready: return TEXT("Hold  E  to drill");
         case ESpot::Weak: return TEXT("Weak ice");
         case ESpot::Hole: return TEXT("F   Equip fishing rod");
+        case ESpot::Depleted: return AFishingHole::MoveHint();
         case ESpot::TooClose: return TEXT("Too close to a fishing hole");
         case ESpot::Shallow: return TEXT("Shallow water");
         default: return FString();
@@ -284,13 +290,20 @@ void ADrillHUD::DrawHUD()
     if (!Walker || !Canvas) return;
     const auto* Drill = Walker->Drill;
     const bool Rod = Walker->Fishing->IsEquipped() || Walker->Fishing->IsPreviewing();
-    const auto* Fight = Walker->Fishing->Encounter();
-    if (Fight && (Fight->Phase == FFishingFight::EPhase::Biting || Fight->Phase == FFishingFight::EPhase::Reeling))
+    if (Walker->Backpack->IsOpen()) return;
+    if (Walker->Fishing->AttemptInProgress())
     {
-        DrawFight(*Fight);
+        if (const auto* Fight = Walker->Fishing->Encounter()) DrawFight(*Fight);
         return;
     }
-    const FString Text = Rod ? Walker->Fishing->Prompt() : Drill->Prompt();
+    FString Text = !Walker->Fishing->HasLineOut() && Walker->Shop ? Walker->Shop->Prompt(Walker) : FString();
+    if (Text.IsEmpty() && Walker->Fishing->IsEquipped())
+    {
+        const FString Result = Walker->Fishing->Prompt();
+        if (!Result.IsEmpty()) DrawFishingResult(Result, Walker->Fishing->PromptIcon());
+        if (Walker->Fishing->HasLineOut()) return;
+    }
+    else if (Text.IsEmpty()) Text = Rod ? Walker->Fishing->Prompt() : Drill->Prompt();
     if (Text.IsEmpty() && !Rod) return;
     const float CX = Canvas->SizeX*.5f, CY = Canvas->SizeY*.5f;
     const float Scale = FMath::Clamp(Canvas->SizeY/900.f,.8f,1.6f);
@@ -299,29 +312,16 @@ void ADrillHUD::DrawHUD()
     float W,H;
     const float TextScale = Scale * 1.4f;
     GetTextSize(Text,W,H,Font,TextScale);
-    const float Y = Canvas->SizeY*(Rod ? .9f : .76f);
+    const float Y = Canvas->SizeY*(Rod || Walker->InShop() ? .9f : .76f);
     const float Half = FMath::Max(94*Scale,W*.5f+22*Scale);
     if (!Text.IsEmpty())
     {
         DrawRect(Ink,CX-Half,Y-H*.5f-12*Scale,2*Half,H+24*Scale);
         DrawText(Text,FLinearColor::White,CX-W*.5f,Y-H*.5f,Font,TextScale);
     }
-    if (Fight && Fight->Phase==FFishingFight::EPhase::Waiting)
-    {
-        const float Slot = 2*Half/Fight->CheckCount;
-        const float Width = Slot-4*Scale;
-        const float Progress = (GetWorld()->TimeSeconds-Fight->StartedAt)/Fight->CheckInterval;
-        for (int32 I=0; I<Fight->CheckCount; ++I)
-        {
-            const float X = CX-Half+Slot*I+2*Scale;
-            const float Top = Y+H*.5f+8*Scale;
-            DrawRect(FLinearColor(.07f,.17f,.22f),X,Top,Width,4*Scale);
-            DrawRect(Gold,X,Top,Width*FMath::Clamp(Progress-I,0.f,1.f),4*Scale);
-        }
-    }
-    else if (Drill->IsDrilling())
+    if (Drill->IsDrilling())
         DrawRect(Gold,CX-Half,Y+H*.5f+8*Scale,2*Half*Drill->Progress(),4*Scale);
-    else if (!Walker->Fishing->HasLineOut() && !Walker->Fishing->IsPreviewing())
+    else if (!Walker->InShop() && !Walker->Fishing->HasLineOut() && !Walker->Fishing->IsPreviewing())
     {
         DrawRect(Ink,CX-4*Scale,CY-4*Scale,8*Scale,8*Scale);
         DrawRect(Gold,CX-2*Scale,CY-2*Scale,4*Scale,4*Scale);

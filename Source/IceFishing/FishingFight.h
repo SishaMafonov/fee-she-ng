@@ -14,11 +14,10 @@ struct FFishingFight
     static constexpr int32 FishChance = 35;
     static constexpr float ApproachSeconds = 1.35f;
     static constexpr float EscapeSeconds = 1.6f;
-    static constexpr float SweepSeconds = 2.4f;
+    static constexpr float SweepSeconds = .6f;
     static constexpr float TargetStart = .43f;
     static constexpr float TargetEnd = .57f;
-    static constexpr float FightSeconds = 10.f;
-    static constexpr float StarterInterval = 1.f;
+    static constexpr float DrainSeconds = .5f;
 
     EPhase Phase = EPhase::Waiting;
     float StartedAt = 0;
@@ -28,12 +27,18 @@ struct FFishingFight
     float BiteAt = 0;
     float HookedAt = 0;
     float LastClick = 0;
-    float MaxGap = 0;
+    int32 Progress = 0;
+    int32 Drains = 0;
     int32 Clicks = 0;
 
-    static float MaxGapForLevel(int32 Level)
+    static int32 PullForLevel(int32 Level)
     {
-        return StarterInterval + .16f * (FMath::Clamp(Level,1,5) - 1);
+        return FMath::Clamp(Level,1,5);
+    }
+
+    static int32 StartForLevel(int32 Level)
+    {
+        return 5 * FMath::Clamp(Level,1,5);
     }
 
     void Begin(float Now, int32 Level)
@@ -41,11 +46,17 @@ struct FFishingFight
         *this = FFishingFight();
         StartedAt = Now;
         RodLevel = Level;
-        MaxGap = MaxGapForLevel(Level);
     }
 
     float CheckAt(int32 Number) const { return StartedAt + Number * CheckInterval; }
-    float Sweep(float Now) const { return (Now - BiteAt) / SweepSeconds; }
+    float Sweep(float Now) const { return (Now-BiteAt)/SweepSeconds; }
+    // Keep the float and rod tip in sync with the green band.
+    float Tug(float Now) const
+    {
+        const float T = Sweep(Now);
+        return FMath::SmoothStep(TargetStart-.08f,TargetStart+.02f,T) *
+            (1.f-FMath::SmoothStep(TargetEnd,TargetEnd+.1f,T));
+    }
 
     EResult Step(float Now, bool Click, TFunctionRef<int32()> RollPercent)
     {
@@ -76,24 +87,30 @@ struct FFishingFight
         {
             if (Now >= BiteAt + SweepSeconds) return EResult::Missed;
             if (!Click) return EResult::Continue;
-            if (Now < BiteAt + TargetStart * SweepSeconds) return EResult::Early;
-            if (Now > BiteAt + TargetEnd * SweepSeconds) return EResult::Late;
+            if (Now < BiteAt + TargetStart*SweepSeconds) return EResult::Early;
+            if (Now > BiteAt + TargetEnd*SweepSeconds) return EResult::Late;
             Phase = RodLevel < LakeFish::Species[SpeciesIndex].MinRodLevel ?
                 EPhase::BreakingFree : EPhase::Reeling;
             HookedAt = LastClick = Now;
+            Progress = StartForLevel(RodLevel);
             return EResult::Continue;
         }
         if (Phase == EPhase::BreakingFree)
             return Now >= HookedAt + EscapeSeconds ? EResult::TooHeavy : EResult::Continue;
 
-        // If a frame crosses both deadlines, the first one reached wins.
-        const float Finish = HookedAt + FightSeconds;
-        if (FMath::Min(Now, Finish) > LastClick + MaxGap) return EResult::TooSlow;
-        if (Now >= Finish) return EResult::Caught;
+        // Account for every half-second even on a slow frame. A click cannot
+        // rescue a fish that already reached zero, or reset the drain clock.
+        while (Now >= HookedAt+(Drains+1)*DrainSeconds)
+        {
+            ++Drains;
+            if (--Progress==0) return EResult::TooSlow;
+        }
         if (Click)
         {
             ++Clicks;
             LastClick = Now;
+            Progress = FMath::Min(100,Progress+PullForLevel(RodLevel));
+            if (Progress==100) return EResult::Caught;
         }
         return EResult::Continue;
     }

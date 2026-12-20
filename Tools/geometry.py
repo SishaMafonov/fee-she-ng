@@ -299,3 +299,4 @@ place("Dome",0,0,0)
 # Spawned at runtime, imported separately by import_drill.py.
 drill_art.build(Mesh,out)
 rod_art.build(Mesh)
+rod_art.build(Mesh, upgraded=True)
