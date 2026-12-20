@@ -1,0 +1,133 @@
+# Ice Fishing
+
+Open **IceFishing.uproject** in Unreal Engine 4.27.2 and press **Play**. Both the editor and game load `/Game/Maps/WinterLake`.
+
+Use **WASD** to walk, **mouse** to look around, **Left Shift** to run and **Space** to jump.
+
+On Windows with the default UE 4.27 installation and the editor target built, double-click **PlayIceFishing.cmd** to start a windowed game.
+
+## Fish preview
+
+[View the Winter Lake field guide](Art/FishGuide.png)
+
+Press **P** at the starting bank to see a close-up of the yellow perch. Use **Left Arrow** and **Right Arrow** to change species. **Left-click** to cycle through Idle, Swim, Bite, Struggle, Caught and Flop. Switching species keeps the selected motion. Press **P** again to close. The preview does not award fish and is unavailable while a line is out, drilling, submerged or in the backpack.
+
+The preview fits each fish to the camera. During play the fish use their own model sizes. The lengths below are rounded. Once a check finds a fish, the game picks its species using the odds below. The preview and rod level have no effect on this draw.
+
+| Species | Length | Share of fish | Minimum rod level to land |
+| --- | ---: | ---: | ---: |
+| Yellow perch | 30 cm | 23% | 1 |
+| Crucian carp | 25 cm | 19% | 1 |
+| Bream | 32 cm | 17% | 1 |
+| Carp | 35 cm | 11% | 2 |
+| Pike | 46 cm | 10% | 2 |
+| Zander | 38 cm | 10% | 1 |
+| Eel | 48 cm | 4% | 1 |
+| Catfish | 43 cm | 4% | 2 |
+| Beluga sturgeon | 50 cm | 1% | 2 |
+| Anglerfish | 34 cm | 1% | 1 |
+
+Press **P** and then **Left Arrow** to jump straight to the [anglerfish](Art/AnglerPortrait.png). Its length includes the glowing lure. Like the beluga, it can appear on any cast with the starter rod.
+
+Edit `FishChance` in `Source/IceFishing/FishingFight.h` to rebalance the chance of finding a fish at each check. Edit `Source/IceFishing/FishSpecies.h` for the species weights and minimum rod levels. Keep the weights positive and their sum at 100. The fishing timing test checks all 100 outcomes.
+
+## Backpack
+
+Press **B** to open or close the backpack. Select an item to inspect it. Drag the rod, fish container or worm jar to move it and right-click to cancel a drag. An invalid drop leaves the item in place. The layout lasts for the current player session.
+
+The 10 × 10 grid starts with a 1 × 10 simple fishing rod, a 3 × 2 container with space for ten fish and a 1 × 1 stack of ten jars of worms. The level 1 ice drill stays in Essentials and uses no grid space. Drill upgrades are planned for later.
+
+The artwork ships in `Content/Backpack`. To regenerate it, run `node Tools/PackArt.cjs` with the sharp package installed, then use the Unreal authoring command below with `ImportPack.py` instead of `author.py`.
+
+## Winter Lake
+
+The playable square extends 125 m in each direction from the origin. The lake surface is at Z = 0 and covers roughly three quarters of the square. A continuous snowbank rises above the ice along the shoreline. Distant trees and mountains continue beyond the playable area.
+
+The player starts on the west bank beside a red hut and faces east across the ice. The hut is an exterior landmark. Interiors and recovery are left for future work.
+
+## Drilling
+
+Stand still on solid ice, look down about a metre ahead and hold **E** for 2.6 seconds. The drill in Essentials is ready without equipping it. Release E, move, turn away, jump or open the backpack to cancel. Weak ice, shallow water and land are off limits. Leave at least 1.05 metres between hole centres.
+
+Each 28 cm opening stays for the current session. The ice material reveals the water and cut edge while the player can walk over the opening. The lake surface still blocks collision traces, so the rod uses the selected `AFishingHole` actor's `WaterPoint()` to locate the water.
+
+## Fishing
+
+Each new game starts with **10 jars of worms**. A cast uses one jar when the hook settles underwater and the wait for a bite begins. A missed bite, an escape, a release or reeling in early still costs that one jar. Invalid targets, canceled swings and the fish preview are free.
+
+The rod prompt and the backpack show the remaining bait. You can finish fishing with the last jar. At **x0** the stack stays visible and you cannot cast again. There is no way to restock during a session yet.
+
+Press **F** to take out or put away the rod. Stand still on the ice, aim the centre dot into a drilled hole and **left-click**. The player lifts the rod, swings the bait over the opening and lowers the hook. The float settles on the water with the hook 20 cm below it.
+
+1. **Watch the float.** Four segments track the 20-second search. At 5, 10, 15 and 20 seconds the game checks for a fish, with an independent 35% chance each time. The first success ends the search and a fish swims up to bite. After four misses the line comes back empty, costing one jar in total. This happens on about 18% of uninterrupted casts. Left-clicking while waiting retrieves the line early.
+2. **Set the hook.** When the float dips, the gold marker travels down the meter once in 2.4 seconds. Left-click as it crosses the green middle band. An early, late or missed click loses the fish.
+3. **Reel for 10 seconds.** If the fish is too heavy for your rod, it pulls away and the game shows the required level. Otherwise, left-click at least once per second with the starter rod. Each press refills the bar. It turns gold as it runs low. Faster clicks are safe. Holding the button counts as one press.
+4. **Check the catch.** The fish comes up through the hole and wriggles on the line. A kept fish flops on the ice briefly and counts toward the container immediately. Press **B** and select the container to see totals by species. If all ten spaces are occupied, the fish is released back into the hole. Left-click on the hole to try again.
+
+Walking away, jumping or turning away retrieves the line. Opening the backpack, starting the drill or falling through the ice puts the rod away.
+
+The starter rod allows up to one second between presses, including the first gap after setting the hook. A level 2 rod can also land carp, pike, catfish and beluga. Each additional `RodLevel` up to level 5 extends the maximum gap by 0.16 seconds. Only the starter rod is available in play. The meter and backpack use the same timing settings as the fishing logic in `FishingFight.h`.
+
+## Thin ice
+
+The map generator cuts 56 separate ice plates in deep water, at least 36 metres from the starting point. Each new game chooses 20 of them as weak spots. Their positions stay fixed until the map reloads. Use `-LakeSeed=773` to replay a particular layout.
+
+Look for branching cracks. Stepping into the central 2.95 metres of a weak plate makes the cracks spread with a warning sound. Move clear or jump before 0.85 seconds of continuous pressure to prevent a break. A broken plate stays open, including after a fall. The player returns to the starting bank with their gear intact.
+
+## Build and test
+
+On a fresh checkout, use Visual Studio 2019 with the C++ game development workload and the Windows 10 SDK. Run these PowerShell commands from the repository root.
+
+```powershell
+$engine = 'C:\Program Files\Epic Games\UE_4.27\Engine'
+$project = (Resolve-Path .\IceFishing.uproject).Path
+& "$engine\Build\BatchFiles\Build.bat" IceFishingEditor Win64 Development $project -WaitMutex
+& "$engine\Binaries\Win64\UE4Editor-Cmd.exe" $project -game -NullRHI -NoSound -NoHMD -unattended -nop4 '-ExecCmds=Automation RunTests IceFishing.Lake.RoundTrip' '-TestExit=Automation Test Queue Empty'
+```
+
+The test checks the starting surface, four boundaries and the walk from shore onto ice and back. To capture the starting view, return view and aerial overview, replace `-NullRHI` with `-RenderOffscreen -dx11 -LakePhotos -windowed -ResX=1600 -ResY=900`. Screenshots go to `Saved/Screenshots`.
+
+Use `Automation RunTests IceFishing.` in the rendered command to include the backpack, drilling, fishing, thin ice and forest tests. The backpack tests exercise grid placement, storage capacity, popup input and returning control to the player. The drilling test checks placement, cancellation, multiple holes and walking over a bore. `IceFishing.Fishing.RodAndHook` checks the rod controls, targeting, hook motion and depth, retrieval, stowing, landing and storing the selected species, losing a fish and releasing a catch when the container is full. `IceFishing.Fishing.Timing` checks hook timing, click intervals, rod levels and the ten-second finish. The thin ice test checks plate placement, backing away, breaking through, keeping gear and running into an existing hole.
+
+## Forest detail
+
+The five spruce meshes have four levels of detail. The four shoreline rocks have three. Unreal selects a mesh by its projected screen size, so larger trees retain detail farther away. The shared paint material uses dithered transitions. LOD0 remains the collision mesh for solid trees and rocks.
+
+To check the LODs, run the rendered test above with `Automation RunTests IceFishing.Lake.` in place of `Automation RunTests IceFishing.Lake.RoundTrip`. The additional test validates triangle counts and estimates forest triangles in the starting camera frustum before occlusion, shadows and transition blending.
+
+To retune the thresholds, edit `Tools/lods.py` and run the authoring command below with `lods.py` in place of `author.py`. This replaces the generated LODs on the nine existing assets without rebuilding the map.
+
+## Authoring
+
+Each `Art/<Id>.blend` contains an original rig, a packed texture and six looping actions. The game loads `Content/Fish/<Id>`. The procedural builder uses the profiles, markings and motion settings in `Tools/fish_species.py` for the nine additional species. The perch has its own profile in `Tools/perch.py`. The anglerfish has custom mouth and lure geometry in `Tools/angler.py`.
+
+To regenerate from source, save any manual edits separately. These commands overwrite the respective Blender files, write FBXs and textures under `Saved/<Id>`, then reimport them using the engine variables above. The importer preserves existing material graphs. Run only the pair for the assets you want to rebuild.
+
+```powershell
+$blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
+# Anglerfish only
+& $blender -b --factory-startup --python-exit-code 1 --python Tools/school.py -- Angler
+& "$engine\Binaries\Win64\UE4Editor-Cmd.exe" $project /Engine/Maps/Entry -run=pythonscript "-script=$PWD\Tools\import_angler.py" -NullRHI -unattended -nop4
+
+# All nine additional species, including the anglerfish
+& $blender -b --factory-startup --python-exit-code 1 --python Tools/school.py
+& "$engine\Binaries\Win64\UE4Editor-Cmd.exe" $project /Engine/Maps/Entry -run=pythonscript "-script=$PWD\Tools\import_school.py" -NullRHI -unattended -nop4
+
+# Original yellow perch
+& $blender -b --factory-startup --python-exit-code 1 --python Tools/perch.py
+& "$engine\Binaries\Win64\UE4Editor-Cmd.exe" $project /Engine/Maps/Entry -run=pythonscript "-script=$PWD\Tools\import_perch.py" -NullRHI -unattended -nop4
+```
+
+Run `& $blender -b --factory-startup --python-exit-code 1 --python Tools/fish_guide.py` to check the ten saved rigs, action loops and packed textures and render `Saved/FishGuide.png`. Substitute `Tools/angler_portrait.py` for a close-up in `Saved/AnglerPortrait.png`. In Unreal, run `IceFishing.Fishing.FishPreview` with the rendered test options to exercise all 60 clips. With `-LakePhotos`, see `Saved/Screenshots/Windows/*Preview*.png`. The rod test uses controlled rolls to check a first-check anglerfish catch, four misses, a catfish escape and an anglerfish on the final check with the last jar.
+
+The map, meshes, textures and materials are included in `Content`. They can be edited directly in Unreal. The Python scripts and the LakeEditor module are only needed to regenerate the original scene.
+
+To reproduce the initial assets, work in a separate clean copy containing the project descriptor, Config, Source and Tools, with an empty Content directory. After building the editor target, run the following with Python 3, NumPy and Pillow installed, using the PowerShell variables above for that copy.
+
+```powershell
+python Tools\geometry.py
+python Tools\textures.py
+& "$engine\Binaries\Win64\UE4Editor-Cmd.exe" $project /Engine/Maps/Entry -run=pythonscript "-script=$PWD\Tools\author.py" -NullRHI -unattended -nop4
+```
+
+Geometry is authored in metres and converted to Unreal centimetres on import. The assembly script reuses existing assets and refuses to replace an existing map.

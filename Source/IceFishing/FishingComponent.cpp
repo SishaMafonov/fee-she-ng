@@ -1,0 +1,484 @@
+#include "FishingComponent.h"
+#include "FishSpecies.h"
+#include "BackpackComponent.h"
+#include "DrillComponent.h"
+#include "LakeGameMode.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Animation/AnimSequence.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+    // All lengths are in centimetres, matching the pivots in Tools/rod_art.py.
+    const FVector TipEye(91,0,-.9f);
+    const FVector ReelAxle(10.3f,0,-6.8f);
+    constexpr float DropAt = 2.05f;
+    constexpr float OnIce = 2.56f;
+    constexpr float ReturnAt = 3.72f;
+    const TCHAR* const MotionNames[] = {TEXT("Idle"),TEXT("Swim"),TEXT("Bite"),
+                                      TEXT("Struggle"),TEXT("Caught"),TEXT("Flop")};
+
+    float Ease(float From, float To, float Value)
+    {
+        return FMath::SmoothStep(From, To, Value);
+    }
+
+    void Thread(UStaticMeshComponent* Segment, FVector Start, FVector End)
+    {
+        const FVector Span = End - Start;
+        Segment->SetWorldTransform(FTransform(Span.Rotation(), Start, FVector(Span.Size()/100.f,1,1)));
+    }
+}
+
+UFishingComponent::UFishingComponent()
+{
+    PrimaryComponentTick.bCanEverTick = true;
+    PrimaryComponentTick.bStartWithTickEnabled = false;
+    PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
+    for (const TCHAR* Name : {TEXT("AnglerRod"),TEXT("AnglerSpool"),TEXT("RightMitten"),TEXT("LeftMitten"),
+                              TEXT("FishingLine"),TEXT("FishingFloat"),TEXT("BaitedHook")})
+    {
+        ConstructorHelpers::FObjectFinder<UStaticMesh> Asset(*(FString(TEXT("/Game/Winter/"))+Name));
+        Art.Add(FName(Name),Asset.Object);
+    }
+    static_assert(UE_ARRAY_COUNT(MotionNames)==int32(EMotion::Count),"Missing fish animation");
+    for (const auto& Entry : LakeFish::Species)
+    {
+        const FString Folder = FString(TEXT("/Game/Fish/"))+Entry.Id+TEXT("/");
+        FishMeshes.Add(ConstructorHelpers::FObjectFinder<USkeletalMesh>(*(Folder+TEXT("SK_")+Entry.Id)).Object);
+        for (const TCHAR* Name : MotionNames)
+        {
+            const FString Path = Folder+TEXT("A_")+Entry.Id+TEXT("_")+Name;
+            Clips.Add(ConstructorHelpers::FObjectFinder<UAnimSequence>(*Path).Object);
+        }
+    }
+}
+
+UStaticMeshComponent* UFishingComponent::AddPart(FName Name)
+{
+    auto* Part = NewObject<UStaticMeshComponent>(Walker);
+    Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Part->SetGenerateOverlapEvents(false);
+    Part->SetCanEverAffectNavigation(false);
+    Part->SetOnlyOwnerSee(true);
+    Part->SetCastShadow(false);
+    Part->SetVisibility(false);
+    Part->SetStaticMesh(Art.FindChecked(Name));
+    Part->RegisterComponent();
+    Parts.Add(Part);
+    return Part;
+}
+
+void UFishingComponent::BeginPlay()
+{
+    Super::BeginPlay();
+    Walker = CastChecked<ALakeWalker>(GetOwner());
+    Rod = AddPart(TEXT("AnglerRod"));
+    for (const TCHAR* Name : {TEXT("LeftMitten"),TEXT("RightMitten")})
+        AddPart(FName(Name))->AttachToComponent(Rod, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+    Reel = AddPart(TEXT("AnglerSpool"));
+    Reel->AttachToComponent(Rod, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+    Reel->SetRelativeLocation(ReelAxle);
+    UpperLine = AddPart(TEXT("FishingLine"));
+    Float = AddPart(TEXT("FishingFloat"));
+    Leader = AddPart(TEXT("FishingLine"));
+    Hook = AddPart(TEXT("BaitedHook"));
+    Fish = NewObject<USkeletalMeshComponent>(Walker,TEXT("CatchFish"));
+    Fish->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Fish->SetGenerateOverlapEvents(false);
+    Fish->SetCanEverAffectNavigation(false);
+    Fish->SetOnlyOwnerSee(true);
+    Fish->SetCastShadow(false);
+    Fish->SetVisibility(false);
+    Fish->SetSkeletalMesh(FishMeshes[SpeciesIndex]);
+    Fish->RegisterComponent();
+    Fish->SetComponentTickEnabled(false);
+}
+
+void UFishingComponent::Animate(EMotion Next)
+{
+    if (Motion == Next) return;
+    Motion = Next;
+    MotionStart = GetWorld()->TimeSeconds;
+    const bool Active = Next != EMotion::Count;
+    Fish->SetVisibility(Active);
+    Fish->SetComponentTickEnabled(Active);
+    if (Active) Fish->PlayAnimation(Clips[SpeciesIndex*int32(EMotion::Count)+int32(Next)],true);
+}
+
+void UFishingComponent::SelectSpecies(int32 Index)
+{
+    if (SpeciesIndex == Index) return;
+    // Clear the previous animation before switching to a different skeleton.
+    const EMotion Previous = Motion;
+    Animate(EMotion::Count);
+    if (Fish->GetSingleNodeInstance()) Fish->SetAnimation(nullptr);
+    SpeciesIndex = Index;
+    Fish->SetSkeletalMesh(FishMeshes[Index]);
+    if (Preview) Animate(Previous);
+}
+
+void UFishingComponent::NextFish()
+{
+    if (Preview) SelectSpecies((SpeciesIndex+1)%LakeFish::Count);
+}
+
+void UFishingComponent::PreviousFish()
+{
+    if (Preview) SelectSpecies((SpeciesIndex+LakeFish::Count-1)%LakeFish::Count);
+}
+
+void UFishingComponent::TogglePreview()
+{
+    if (Preview) { Stow(); return; }
+    if (HasLineOut() || Walker->Backpack->IsOpen() || Walker->IsSubmerged() || Walker->Drill->IsDrilling()) return;
+    Stow();
+    SelectSpecies(0);
+    Preview = true;
+    Animate(EMotion::Idle);
+    SetComponentTickEnabled(true);
+}
+
+void UFishingComponent::PosePreview(const FTransform& Eye, float Time)
+{
+    const float Age = Time-MotionStart;
+    const bool Hanging = Motion==EMotion::Caught;
+    const float Hop = Motion==EMotion::Flop ? 4*FMath::Square(FMath::Sin(PI*Age)) : 0;
+    // Leave room ahead of the hook for the anglerfish's lantern.
+    const bool Lantern = Fish->GetBoneIndex(TEXT("Lantern"))!=INDEX_NONE;
+    const FVector Nose = Hanging ? FVector(39,-1,Lantern ? 11 : 14) :
+        Lantern ? FVector(31,-9,Hop*.55f-1) : FVector(33,-14,Hop-1);
+    // Bank into a three-quarter view so the side-to-side stroke is visible.
+    const float Bank = Motion==EMotion::Swim || Motion==EMotion::Struggle ? -32.f : 0.f;
+    const float Yaw = Lantern && !Hanging ? 68.f : 90.f;
+    const FRotator Facing(Hanging ? -80 : 0,Yaw+9*FMath::Sin(Age*1.6f),Bank);
+    const float Zoom = 30.f/LakeFish::Species[SpeciesIndex].Length;
+    Fish->SetWorldTransform(FTransform(Facing,Nose,FVector(Zoom))*Eye);
+}
+
+void UFishingComponent::Toggle()
+{
+    if (Preview) Stow();
+    if (Equipped)
+    {
+        Stow();
+        return;
+    }
+    if (Walker->IsSubmerged() || Walker->Backpack->IsOpen() || Walker->Drill->IsDrilling()) return;
+    Equipped = true;
+    SetComponentTickEnabled(true);
+}
+
+void UFishingComponent::Stow()
+{
+    if (Preview) Fish->SetWorldScale3D(FVector::OneVector);
+    Preview = false;
+    Animate(EMotion::Count);
+    Equipped = false;
+    State = ELine::Idle;
+    Hole.Reset();
+    Cast = Draw = HintUntil = 0.f;
+    for (auto* Part : Parts) Part->SetVisibility(false);
+    SetComponentTickEnabled(false);
+}
+
+void UFishingComponent::Use()
+{
+    if (Preview)
+    {
+        Animate(EMotion((int32(Motion)+1)%int32(EMotion::Count)));
+        return;
+    }
+    if (!Equipped || Walker->Backpack->IsOpen() || Walker->IsSubmerged()) return;
+    if (IsFishing())
+    {
+        UpdateFight(GetWorld()->TimeSeconds,true);
+        return;
+    }
+    if (State == ELine::Landed) return;
+    if (HasLineOut())
+    {
+        Retrieve();
+        return;
+    }
+    if (Walker->Backpack->Storage.BaitCount()==0)
+    {
+        HintUntil = 0.f;
+        return;
+    }
+    auto* Aim = Walker->Drill->AimedHole();
+    if (!Aim || Walker->GetVelocity().SizeSquared2D()>25.f)
+    {
+        Feedback = TEXT("Stand still and aim into a drilled hole");
+        HintUntil = GetWorld()->TimeSeconds + 1.6f;
+        return;
+    }
+    State = ELine::Lowering;
+    Hole = Aim;
+    Footing = Walker->GetActorLocation();
+    HintUntil = 0.f;
+}
+
+void UFishingComponent::UpdateFight(float Now, bool Click)
+{
+    using Result = FFishingFight::EResult;
+    const Result Outcome = Fight.Step(Now,Click,[this]()
+    {
+#if WITH_DEV_AUTOMATION_TESTS
+        if (TestRolls.Num())
+        {
+            const int32 Value = TestRolls[0];
+            TestRolls.RemoveAt(0);
+            return Value;
+        }
+#endif
+        return FMath::RandHelper(100);
+    });
+    if (Fight.SpeciesIndex != INDEX_NONE) SelectSpecies(Fight.SpeciesIndex);
+    switch (Outcome)
+    {
+        case Result::Continue: return;
+        case Result::Withdraw: Retrieve(); return;
+        case Result::NoFish: Feedback = TEXT("No bites this time   /   Bait lost"); break;
+        case Result::TooHeavy:
+        {
+            const auto& Entry = LakeFish::Species[SpeciesIndex];
+            Feedback = FString::Printf(TEXT("%s escaped!   /   Needs a level %d rod"),Entry.Label,Entry.MinRodLevel);
+            break;
+        }
+        case Result::Early: Feedback = TEXT("Too early!   Click in the green zone"); break;
+        case Result::Late: Feedback = TEXT("Too late!   Click in the green zone"); break;
+        case Result::Missed: Feedback = TEXT("Missed the bite"); break;
+        case Result::TooSlow: Feedback = TEXT("Fish escaped   /   Clicks too slow"); break;
+        case Result::Caught:
+        {
+            State = ELine::Landed;
+            LandedAt = Now;
+            auto& Box = Walker->Backpack->Storage;
+            const auto& Entry = LakeFish::Species[SpeciesIndex];
+            Kept = Box.StoreFish(Entry.Id);
+            Feedback = Kept
+                ? FString::Printf(TEXT("%s caught!    /    %d of %d stored"), Entry.Label, Box.Catch().Num(), FPackStorage::FishCapacity)
+                : FString::Printf(TEXT("Container full   /   %s released"),Entry.Label);
+            HintUntil = Now + 3.6f;
+            return;
+        }
+    }
+    HintUntil = Now + (Outcome==Result::TooHeavy ? 3.6f : 2.4f);
+    Retrieve();
+}
+
+void UFishingComponent::Retrieve()
+{
+    if (State == ELine::Landed) Cast = 0;
+    if (HasLineOut()) State = ELine::Retrieving;
+}
+
+FVector UFishingComponent::HookPosition() const
+{
+    return Hook ? Hook->GetComponentLocation() : FVector::ZeroVector;
+}
+
+FString UFishingComponent::Prompt() const
+{
+    if (Preview)
+        return FString::Printf(TEXT("%d/%d   %s   /   %s      Arrows   Fish      Click   Motion      P   Close"),
+            SpeciesIndex+1,LakeFish::Count,LakeFish::Species[SpeciesIndex].Label,MotionNames[int32(Motion)]);
+    if (GetWorld()->TimeSeconds < HintUntil) return Feedback;
+    const int32 Jars = Walker->Backpack->Storage.BaitCount();
+    if (IsFishing())
+    {
+        if (Fight.Phase==FFishingFight::EPhase::BreakingFree)
+            return FString::Printf(TEXT("%s!   Too heavy for this rod"),LakeFish::Species[SpeciesIndex].Label);
+        if (Fight.Phase==FFishingFight::EPhase::Approaching) return TEXT("Fish spotted!   Wait for the bite");
+        const int32 Seconds = FMath::Max(0,FMath::CeilToInt(Fight.CheckAt(Fight.CheckCount)-GetWorld()->TimeSeconds));
+        const FString Bait = Jars ? FString::Printf(TEXT("Bait x%d"),Jars) : FString(TEXT("Last bait"));
+        return FString::Printf(TEXT("%ds left    /    %s    /    Left click   Reel in"),Seconds,*Bait);
+    }
+    if (HasLineOut()) return FString();
+    if (!Jars) return TEXT("Out of bait   /   You need more worms to fish");
+    if (Walker->Drill->AimedHole() && Walker->GetVelocity().SizeSquared2D()<=25.f)
+        return FString::Printf(TEXT("Left click   Lower hook     /     Bait x%d"),Jars);
+    return FString();
+}
+
+void UFishingComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
+{
+    Super::TickComponent(Delta,Type,Tick);
+    if (!Walker->IsLocallyControlled() || Walker->IsSubmerged() || Walker->Backpack->IsOpen() ||
+        Walker->Drill->IsDrilling() || (HasLineOut() && !Hole.IsValid()))
+    {
+        Stow();
+        return;
+    }
+    FVector Position;
+    FRotator Rotation;
+    Walker->GetController()->GetPlayerViewPoint(Position,Rotation);
+    const FTransform Eye(Rotation,Position);
+    if (Preview)
+    {
+        PosePreview(Eye,GetWorld()->TimeSeconds);
+        return;
+    }
+    if (HasLineOut())
+    {
+        const FVector ToHole = (Hole->GetActorLocation()-Position).GetSafeNormal();
+        if (!Walker->GetCharacterMovement()->IsMovingOnGround() ||
+            FVector::DistSquared2D(Walker->GetActorLocation(),Footing)>FMath::Square(15.f) ||
+            FVector::DotProduct(Rotation.Vector(),ToHole)<.92f)
+            Retrieve();
+    }
+    const float Now = GetWorld()->TimeSeconds;
+    Draw = FMath::Min(1.f, Draw+Delta/.36f);
+    if (State == ELine::Lowering && Draw>=1)
+    {
+        Cast = FMath::Min(1.f,Cast+Delta/1.85f);
+        // Charge once when the hook settles and the encounter begins.
+        // Cancelled swings are free. The last jar buys a complete encounter.
+        if (Cast>=1.f && !Walker->Backpack->Storage.UseBait())
+            Retrieve();
+        else if (Cast>=1.f)
+        {
+            State = ELine::Fishing;
+            Fight.Begin(Now,Walker->Backpack->RodLevel);
+        }
+    }
+    else if (State == ELine::Fishing) UpdateFight(Now,false);
+    else if (State == ELine::Landed)
+    {
+        Cast = 1.f-Ease(DropAt,ReturnAt,Now-LandedAt);
+        if (Cast<=0) Retrieve();
+    }
+    else if (State == ELine::Retrieving)
+    {
+        Cast = FMath::Max(0.f,Cast-Delta/1.05f);
+        if (Cast<=0)
+        {
+            State = ELine::Idle;
+            Hole.Reset();
+        }
+    }
+    if (!Rod->IsVisible())
+        for (auto* Part : Parts) Part->SetVisibility(true);
+    Pose(Eye, Now);
+}
+
+void UFishingComponent::Pose(const FTransform& Eye, float Time)
+{
+    const float Raise = 1.f-Ease(0,1,Draw);
+    const float Reach = Ease(.06f,.64f,Cast);
+    const float Lift = FMath::Sin(PI*Ease(0,.69f,Cast));
+    const float Bob = .32f*FMath::Sin(Time*2.35f);
+    const bool Biting = IsFishing() && Fight.Phase == FFishingFight::EPhase::Biting;
+    const bool Escaping = IsFishing() && Fight.Phase == FFishingFight::EPhase::BreakingFree;
+    const bool Reeling = Escaping || (IsFishing() && Fight.Phase == FFishingFight::EPhase::Reeling);
+    const bool Landed = State == ELine::Landed;
+    const float Age = Time-LandedAt;
+    const float Display = Landed ? Ease(.4f,1.f,Age) * Cast : 0;
+    const float Turn = Reeling ? Ease(0,.12f,Time-Fight.LastClick) : 0;
+    const float Pull = Reeling ? 2.f+2.6f*FMath::Sin(Turn*PI)+.7f*FMath::Sin(Time*15) : 0;
+    const float Tug = Biting ? .5f+.5f*FMath::Sin((Time-Fight.BiteAt)*18) : 0;
+    const FVector Grip(39+Reach*4,21+Reach*2,-14.5f+Bob+Lift*2-3*Reach-28*Raise+Pull*.37f);
+    // Finish just above and to the right of the float, leaving the bore visible.
+    const FRotator Aim(17+Lift*11+Bob+4*Reach-26*Raise+Pull-2*Tug+10*Display,
+                       -41+29*Reach-24*Display,-3+Lift*5);
+    const FTransform Frame = FTransform(Aim,Grip)*Eye;
+    Rod->SetWorldTransform(Frame);
+    const float Winding = Reeling ? (Fight.Clicks+Turn)*90.f : 0;
+    Reel->SetRelativeRotation(FRotator(Winding-1080.f*Ease(.24f,1,Cast),0,0));
+
+    const FVector Tip = Frame.TransformPosition(TipEye);
+    const FVector Swing = Eye.GetUnitAxis(EAxis::Y) * (1.45f*FMath::Sin(Time*3.4f));
+    FVector Bait = Tip + Swing - FVector(0,0,36);
+    FVector Bobber = Bait + FVector(0,0,20);
+    bool OnHook = false;
+    const bool VisibleFish = IsFishing() && Fight.SpeciesIndex != INDEX_NONE;
+    if (!VisibleFish && !Landed) Animate(EMotion::Count);
+    if (Hole.IsValid())
+    {
+        // Swing over the centre before letting out the leader. The hook and
+        // float pass vertically through the bore even if the player adjusts aim.
+        const FVector Water = Hole->WaterPoint();
+        const float Align = Landed ? 0 : Ease(.17f,.68f,Cast);
+        const float Sink = Ease(.68f,1.f,Cast);
+        Bait = FMath::Lerp(Bait, Water+FVector(0,0,24-44*Sink),Align);
+        Bait.Z -= 3.9f*Tug;
+        if (Reeling)
+        {
+            Bait += FVector(3*FMath::Sin(Time*6),3*FMath::Cos(Time*8),Pull*.68f-3);
+        }
+        Bobber = Bait + FVector(0,0,20+.55f*Sink*FMath::Sin(Time*4));
+        const FRotator Heading(0,Eye.Rotator().Yaw,0);
+        const FVector Right = Heading.RotateVector(FVector::RightVector);
+        const FVector Forward = Heading.Vector();
+        if (VisibleFish)
+        {
+            const float Until = Fight.BiteAt-Time;
+            const float Approach = Ease(0,Fight.ApproachSeconds,Until);
+            const float SinkAngle = Reeling ? Ease(0,.55f,Time-Fight.HookedAt) : 0;
+            const float Settle = FFishingFight::FightSeconds;
+            const float Thrash = Reeling ? (1-Ease(Settle-1.1f,Settle,Time-Fight.HookedAt))*FMath::Sin(10*Time) : 0;
+            // A heavy fish tugs, turns nose down, then swims out of sight.
+            const float Escape = Escaping ? Ease(.65f,Fight.EscapeSeconds,Time-Fight.HookedAt) : 0;
+            const FVector Nose = Bait + Approach*(Forward*(17+2*Bob)-Right*7)
+                + Escape*Escape*(Right*45-FVector::UpVector*75);
+            const FRotator Facing(-8-82*SinkAngle+13*Thrash+180*Escape,Heading.Yaw+90+16*Thrash,45*(1-SinkAngle));
+            Animate(Biting ? EMotion::Bite : Reeling && Escape==0 ? EMotion::Struggle : EMotion::Swim);
+            Fish->SetWorldLocationAndRotation(Nose,Facing);
+            OnHook = Biting || (Reeling && Escape==0);
+        }
+        else if (Landed)
+        {
+            // Pull vertically until the tail clears the rim, then lift toward the camera.
+            const auto& Entry = LakeFish::Species[SpeciesIndex];
+            const float Extra = FMath::Max(Entry.Length-30.f,0.f);
+            const FVector Rise = Water+FVector(0,0,-20+(62+Extra)*Ease(0,.42f,Age));
+            const FVector Prize = FMath::Lerp(Rise,Eye.TransformPosition(FVector(69+Extra*.75f,-21-Extra*.48f,14+Extra*.52f)),Ease(.4f,1.f,Age));
+            Bait = FMath::Lerp(Bait,Prize,Cast);
+            Bobber = FMath::Lerp(Bobber,Bait+(Tip-Bait).GetSafeNormal()*20,Cast);
+            const FQuat Hanging = FRotator(-90,Heading.Yaw+90,0).Quaternion();
+            const FQuat Presented = Eye.GetRotation()*FRotator(-72,90+9*FMath::Sin(Age*9),0).Quaternion();
+            const FQuat FishPose = FQuat::Slerp(Hanging,Presented,Display);
+            OnHook = Age<DropAt;
+            if (OnHook)
+            {
+                Animate(EMotion::Caught);
+                Fish->SetWorldLocationAndRotation(Bait,FishPose);
+            }
+            else if (Kept)
+            {
+                // Release the line and let the fish fall onto its side left of the hole.
+                const float Fall = Ease(DropAt,OnIce,Age);
+                const float Kick = FMath::Clamp((Age-OnIce)/.86f,0.f,1.f);
+                const float Hop = 4*Kick*(1-Kick);
+                const FVector Ice = Hole->GetActorLocation()-Right*(29+Entry.Length)+Forward*8+FVector(0,0,Entry.RestHeight+4*Hop);
+                const FQuat Side = FRotator(-8*Hop,Heading.Yaw+90,90).Quaternion();
+                Animate(Age<OnIce ? EMotion::Caught : EMotion::Flop);
+                Fish->SetWorldLocationAndRotation(FMath::Lerp(Prize,Ice,Fall),FQuat::Slerp(FishPose,Side,Fall));
+            }
+            else
+            {
+                // Turn head first above the opening, then swim straight down.
+                const float TurnOver = Ease(DropAt,OnIce,Age);
+                const float Dive = Ease(OnIce,OnIce+.55f,Age);
+                Animate(Dive<1 ? EMotion::Swim : EMotion::Count);
+                const FVector Nose = FMath::Lerp(Prize,Water+FVector(0,0,25-(84+Extra)*Dive),TurnOver);
+                Fish->SetWorldLocationAndRotation(Nose,
+                    FQuat::Slerp(FishPose,FRotator(90,Heading.Yaw+90,0).Quaternion(),TurnOver));
+            }
+        }
+    }
+    const bool Baited = !Escaping && (IsFishing() || Walker->Backpack->Storage.BaitCount()>0);
+    Hook->SetVisibility(!OnHook && Baited);
+    Leader->SetVisibility(Baited || OnHook);
+    const FRotator Face(0,Eye.Rotator().Yaw+92,0);
+    Hook->SetWorldLocationAndRotation(Bait,Face);
+    Float->SetWorldLocationAndRotation(Bobber,Face);
+    Thread(UpperLine,Tip,Bobber);
+    Thread(Leader,Bobber,Bait);
+}

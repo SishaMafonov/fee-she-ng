@@ -1,0 +1,60 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "BackpackComponent.generated.h"
+
+enum class EPackItem : uint8 { None, Rod, Container, Drill, Bait };
+
+struct FPackStorage
+{
+    static constexpr int32 Side = 10;
+    static constexpr int32 FishCapacity = 10;
+    static constexpr int32 StartingBait = 10;
+
+    FIntRect Bounds(EPackItem Item) const;
+    EPackItem At(FIntPoint Cell) const;
+    bool CanMove(EPackItem Item, FIntPoint Cell) const;
+    bool Move(EPackItem Item, FIntPoint Cell);
+    int32 UsedCells() const;
+    int32 BaitCount() const { return Jars; }
+    bool UseBait();
+    bool StoreFish(FName Species);
+    const TArray<FName>& Catch() const { return Fish; }
+
+private:
+    FIntPoint Rod = FIntPoint(0, 0);
+    FIntPoint Container = FIntPoint(1, 0);
+    FIntPoint Bait = FIntPoint(4, 0);
+    int32 Jars = StartingBait;
+    TArray<FName> Fish;
+};
+
+UCLASS()
+class ICEFISHING_API UBackpackComponent : public UActorComponent
+{
+    GENERATED_BODY()
+public:
+    UBackpackComponent();
+    FPackStorage Storage;
+
+    // Essential equipment belongs to the player independently of grid contents.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Equipment")
+    int32 DrillLevel = 1;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Equipment", meta=(ClampMin="1", ClampMax="5"))
+    int32 RodLevel = 1;
+
+    void Open(APlayerController* Player);
+    void Close();
+    bool IsOpen() const { return Window.IsValid(); }
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+    UTexture2D* Art(FName Key) const { return Textures.FindRef(Key); }
+private:
+    UPROPERTY()
+    TMap<FName, UTexture2D*> Textures;
+    TWeakObjectPtr<APlayerController> User;
+    TWeakObjectPtr<class UGameViewportClient> Viewport;
+    TSharedPtr<class SWidget> Window;
+};
