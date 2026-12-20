@@ -388,12 +388,13 @@ def sign():
                 if bits & (16>>k):
                     b(9,(32-i*6-k)*2.8,(3-j)*3.2,1.7,2.87,3.26,linen if i<6 else gold)
 
-m,glow=Mesh(),Mesh()
-planks()
-furniture()
-m.save("TackleShop")
-glow.save("ShopLights")
-for name,build in [("ShopKeeper",keeper),("ShopPortrait",portrait),("ShopSign",sign)]:
-    m=Mesh()
-    build()
-    m.save(name)
+if __name__ == "__main__":
+    m,glow=Mesh(),Mesh()
+    planks()
+    furniture()
+    m.save("TackleShop")
+    glow.save("ShopLights")
+    for name,build in [("ShopKeeper",keeper),("ShopPortrait",portrait),("ShopSign",sign)]:
+        m=Mesh()
+        build()
+        m.save(name)

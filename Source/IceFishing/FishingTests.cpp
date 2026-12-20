@@ -321,7 +321,8 @@ namespace
                 HookSpecies = SpeciesId(CatchMesh);
                 Test.TestEqual(TEXT("Rare anglerfish at bait"),HookSpecies,FString(TEXT("Angler")));
                 Test.TestTrue(TEXT("Swims toward bait"),Playing(CatchMesh,TEXT("Swim")));
-                Next = Fight->BiteAt+.14f;
+                // Let seven passes go by, then hook on the upward stroke.
+                Next = Fight->BiteAt+4.34f;
                 break;
             }
             case 24:
@@ -329,7 +330,7 @@ namespace
                 Test.TestTrue(TEXT("Biting after random wait"),Rod->Encounter()->Phase==FFishingFight::EPhase::Biting);
                 Test.TestTrue(TEXT("Bites the hook"),Playing(CatchMesh,TEXT("Bite")));
                 if (!FullContainer) Photo(TEXT("Bite"));
-                Next = Rod->Encounter()->BiteAt+.26f;
+                Next = Rod->Encounter()->BiteAt+4.46f;
                 break;
             case 25:
                 Test.TestTrue(TEXT("Float dives with the green band"),Rod->Prompt().IsEmpty() &&
@@ -652,7 +653,27 @@ bool FFightTimingTest::RunTest(const FString& Parameters)
     StartBite(1);
     TestTrue(TEXT("After green"),Fight.Step(Fight.BiteAt+.343f,true,Hit)==Result::Late);
     StartBite(1);
-    TestTrue(TEXT("No click misses bite in 0.6 seconds"),Fight.Step(Fight.BiteAt+.6f,false,Hit)==Result::Missed);
+    TestTrue(TEXT("Reverses at bottom"),FMath::IsNearlyEqual(Fight.Sweep(Fight.BiteAt+.6f),1.f,.001f));
+    TestTrue(TEXT("Climbs at same speed"),FMath::IsNearlyEqual(Fight.Sweep(Fight.BiteAt+.75f),.75f,.001f));
+    TestTrue(TEXT("Reverses at top"),FMath::IsNearlyZero(Fight.Sweep(Fight.BiteAt+1.2f),.001f));
+    TestTrue(TEXT("Early on return"),Fight.Step(Fight.BiteAt+.857f,true,Hit)==Result::Early);
+    StartBite(1);
+    TestTrue(TEXT("Late on return"),Fight.Step(Fight.BiteAt+.943f,true,Hit)==Result::Late);
+    StartBite(1);
+    Rolls = 0;
+    for (int32 Pass=0; Pass<17; ++Pass)
+    {
+        const float Centre = Fight.BiteAt+.3f+.6f*Pass;
+        TestTrue(TEXT("Can wait through green"),Fight.Step(Centre,false,Miss)==Result::Continue &&
+            Fight.Phase==Phase::Biting && Fight.InTarget(Fight.Sweep(Centre)));
+        FFishingFight Strike = Fight;
+        TestTrue(TEXT("Each crossing can hook the fish"),Strike.Step(Centre,true,Miss)==Result::Continue &&
+            Strike.Phase==Phase::Reeling && Strike.Progress==5);
+    }
+    TestTrue(TEXT("Same fish until timeout"),Fight.Step(Fight.BiteAt+9.99f,false,Miss)==Result::Continue &&
+        Fight.Phase==Phase::Biting && Fight.Checks==1 && Rolls==0);
+    TestTrue(TEXT("Ten seconds without a click loses fish"),Fight.Step(Fight.BiteAt+10.f,false,Miss)==Result::Missed);
+    TestTrue(TEXT("No strike after timeout"),Fight.Step(Fight.BiteAt+10.5f,true,Miss)==Result::Missed);
     auto Hook = [&](int32 Level)
     {
         StartBite(Level);

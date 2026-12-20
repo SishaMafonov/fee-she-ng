@@ -18,7 +18,13 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGridTest, "IceFishing.Backpack.Storage",
 bool FGridTest::RunTest(const FString& Parameters)
 {
     FPackStorage Grid;
-    TestEqual(TEXT("Starter footprint"), Grid.UsedCells(), 17);
+    TestEqual(TEXT("Starter footprint"), Grid.UsedCells(), 18);
+    TestTrue(TEXT("One rocket"),Grid.At({5,0})==EPackItem::Firework && Grid.Bounds(EPackItem::Firework).Area()==1);
+    TestFalse(TEXT("Rocket protects its cell"),Grid.Move(EPackItem::Bait,{5,0}));
+    TestTrue(TEXT("Move rocket"),Grid.Move(EPackItem::Firework,{8,9}));
+    TestTrue(TEXT("Single use"),Grid.UseFirework() && !Grid.UseFirework());
+    TestTrue(TEXT("Cell freed"),Grid.At({8,9})==EPackItem::None && Grid.UsedCells()==17);
+    TestFalse(TEXT("Cannot move a used rocket"),Grid.Move(EPackItem::Firework,{1,2}));
     TestEqual(TEXT("Ten jars"), Grid.BaitCount(), 10);
     TestTrue(TEXT("Bait in one cell"),Grid.At({4,0})==EPackItem::Bait && Grid.Bounds(EPackItem::Bait).Area()==1);
     TestFalse(TEXT("Bait cannot overlap rod"),Grid.Move(EPackItem::Bait,{0,8}));
@@ -115,6 +121,8 @@ namespace
                 case 10:
                 case 11:
                 case 12:
+                case 13:
+                case 14:
                     if (!Test.TestTrue(TEXT("Pack focused"),Focus.IsValid() && Focus->GetType()==TEXT("SBackpack")))
                     {
                         Pack->Close();
@@ -168,6 +176,14 @@ namespace
                     else if (Step==12)
                     {
                         Photo(TEXT("BackpackDrill"));
+                    }
+                    else if (Step==13)
+                    {
+                        Drag(*Focus,{343,166},{343,166});
+                    }
+                    else if (Step==14)
+                    {
+                        Photo(TEXT("BackpackFirework"));
                     }
                     else
                     {

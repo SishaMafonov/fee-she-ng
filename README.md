@@ -45,11 +45,17 @@ Edit `FishChance` in `Source/IceFishing/FishingFight.h` to rebalance the chance 
 
 ## Backpack
 
-Press **B** to open or close the backpack. Select an item to inspect it. Drag the rod, fish container or worm jar to move it and right-click to cancel a drag. An invalid drop leaves the item in place. The layout lasts for the current player session.
+Press **B** to open or close the backpack. Select an item to inspect it. Drag the rod, fish container, worm jar or rocket to move it and right-click to cancel a drag. An invalid drop leaves the item in place. The layout lasts for the current player session.
 
-The 10 × 10 grid starts with a 1 × 10 simple fishing rod, a 3 × 2 container with space for ten fish and a 1 × 1 stack of ten jars of worms. The level 1 ice drill stays in Essentials and uses no grid space. Drill upgrades are planned for later.
+The 10 × 10 grid starts with a 1 × 10 simple fishing rod, a 3 × 2 container with space for ten fish, a 1 × 1 stack of ten jars of worms and a 1 × 1 Starburst rocket. The level 1 ice drill stays in Essentials and uses no grid space. Drill upgrades are planned for later.
 
 The artwork ships in `Content/Backpack`. To regenerate it, run `node Tools/PackArt.cjs` with the sharp package installed, then use the Unreal authoring command below with `ImportPack.py` instead of `author.py`.
+
+### Starburst rocket
+
+Each new game gives you one rocket. Close the backpack and press **1** outdoors to place it on open snow or solid ice ahead of you. A successful placement frees its cell. Stand nearby, face the rocket and press **E** to light it. The camera follows the five-second countdown, launch and single burst, then hands control back to you.
+
+To rebuild the rocket assets, run `node Tools/PackArt.cjs` and `python Tools/firework_art.py` with NumPy installed, then run `import_firework.py` via the Unreal authoring command.
 
 ## Winter Lake
 
@@ -72,7 +78,7 @@ Check the backpack for remaining bait and the sale value of your catch. You can 
 Press **F** to take out or put away the rod. Stand still on the ice, aim the centre dot into a drilled hole and **left-click**. The player lifts the rod, swings the bait over the opening and lowers the hook. The float settles on the water with the hook 20 cm below it.
 
 1. **Watch the float.** At 5, 10, 15 and 20 seconds the game checks for a fish, with an independent 35% chance each time. The first success ends the search and a fish swims up to bite. After four misses the line comes back empty, costing one jar in total. This happens on about 18% of uninterrupted casts. Left-clicking while waiting retrieves the line early.
-2. **Set the hook.** When a fish bites, the marker sweeps down the meter in **0.6 seconds**. Aim for the middle and left-click once as it passes through the green band. The band spans 43% to 57% of the meter, giving you 84 milliseconds to strike.
+2. **Set the hook.** When a fish bites, the marker moves back and forth for up to **10 seconds**, taking **0.6 seconds** each way. Watch a few passes to find the rhythm, then left-click once in the green band in either direction. The band spans 43% to 57% of the meter, giving you 84 milliseconds on each of 17 passes. Clicking outside the band or letting time run out loses the fish.
 3. **Fill the reel bar.** The starter rod begins at **5%** and gains **one point per click**. The level 2 rod begins at **10%** and gains **two points per click**. Every half-second costs one point. Holding the button counts as one press. At **100%** you land the fish. At **0%** it swims away. A fish that's too heavy for your rod breaks free after the hook is set.
 4. **Check the catch.** The fish comes up through the hole and wriggles on the line. A kept fish flops on the ice briefly and counts toward the container immediately. Press **B** and select the container to see totals by species. If all ten spaces are occupied, the fish is released back into the hole. Left-click on the hole to try again.
 

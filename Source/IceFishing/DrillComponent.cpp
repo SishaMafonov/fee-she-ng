@@ -4,6 +4,7 @@
 #include "TackleShop.h"
 #include "FishingComponent.h"
 #include "ThinIce.h"
+#include "FireworkComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Canvas.h"
@@ -158,6 +159,7 @@ UDrillComponent::ESpot UDrillComponent::Inspect(FVector& Point, AFishingHole** O
         || !IsIce(Hit.GetComponent())) return ESpot::NoIce;
     Point = Hit.ImpactPoint;
     Point.Z = 0;
+    if (Walker->Firework->Occupies(Point)) return ESpot::NoIce;
     bool NearHole = false;
     bool NearDepleted = false;
     for (TActorIterator<AFishingHole> It(GetWorld()); It; ++It)
@@ -291,12 +293,18 @@ void ADrillHUD::DrawHUD()
     const auto* Drill = Walker->Drill;
     const bool Rod = Walker->Fishing->IsEquipped() || Walker->Fishing->IsPreviewing();
     if (Walker->Backpack->IsOpen()) return;
+    if (Walker->Firework->IsPlaying())
+    {
+        DrawFirework(*Walker->Firework);
+        return;
+    }
     if (Walker->Fishing->AttemptInProgress())
     {
         if (const auto* Fight = Walker->Fishing->Encounter()) DrawFight(*Fight);
         return;
     }
-    FString Text = !Walker->Fishing->HasLineOut() && Walker->Shop ? Walker->Shop->Prompt(Walker) : FString();
+    FString Text = Walker->Firework->Prompt();
+    if (Text.IsEmpty() && !Walker->Fishing->HasLineOut() && Walker->Shop) Text = Walker->Shop->Prompt(Walker);
     if (Text.IsEmpty() && Walker->Fishing->IsEquipped())
     {
         const FString Result = Walker->Fishing->Prompt();

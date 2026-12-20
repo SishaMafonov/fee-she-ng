@@ -4,11 +4,12 @@
 #include "Components/ActorComponent.h"
 #include "BackpackComponent.generated.h"
 
-enum class EPackItem : uint8 { None, Rod, Container, Drill, Bait };
+enum class EPackItem : uint8 { None, Rod, Container, Drill, Bait, Firework };
 
 struct FPackStorage
 {
     static constexpr int32 Side = 10;
+    static const EPackItem GridItems[4];
     static constexpr int32 FishCapacity = 10;
     static constexpr int32 StartingBait = 10;
     static constexpr int32 JarPrice = 1000;
@@ -31,6 +32,8 @@ struct FPackStorage
     int32 UsedCells() const;
     int32 BaitCount() const { return Jars; }
     bool UseBait();
+    bool HasFirework() const { return Rocket.X >= 0; }
+    bool UseFirework();
     bool StoreFish(FName Species);
     const TArray<FName>& Catch() const { return Fish; }
 
@@ -40,6 +43,7 @@ private:
     FIntPoint Rod = FIntPoint(0, 0);
     FIntPoint Container = FIntPoint(1, 0);
     FIntPoint Bait = FIntPoint(4, 0);
+    FIntPoint Rocket = FIntPoint(5, 0);
     int32 Jars = StartingBait;
     TArray<FName> Fish;
 };

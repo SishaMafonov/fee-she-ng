@@ -27,6 +27,8 @@ public:
     class UDrillComponent* Drill;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Equipment")
     class UFishingComponent* Fishing;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Equipment")
+    class UFireworkComponent* Firework;
     UPROPERTY()
     class ATackleShop* Shop;
     bool InShop() const;

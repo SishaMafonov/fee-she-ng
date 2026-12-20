@@ -136,4 +136,17 @@ const panel=loop(12,i=>rect(5+i,7+i,990-2*i,752-2*i,25-i,"#0000000c"))
 art("Panel",1000,762,panel);
 art("Tile",56,56,rect(1,1,54,54,6,"white"));
 art("Outline",56,56,rect(1.5,1.5,53,53,6,"none","white",2));
+const rocket = rect(65,75,10,70,4,"#e39952",ink,3)
+  +line("M55 86 Q35 93 47 108 T36 127",ink,5)
+  +poly("M51 64 L35 90 L35 105 L70 88 L105 105 L105 90 L89 64 Z","#ef393e",ink,3)
+  +rect(48,22,44,72,6,"#117289",ink,3)
+  +rect(51,26,6,63,3,"#54c5cc")
+  +rect(46,80,48,13,3,"url(#gold)",ink,3)
+  +poly("M70 39 L75 52 L89 52 L78 61 L82 74 L70 66 L58 74 L62 61 L51 52 L65 52 Z","#ffdc68",ink,2)
+  +poly("M70 -6 Q89 9 101 32 L39 32 Q51 9 70 -6 Z","#f43a40",ink,3)
+  +poly("M69 0 L58 28 L47 28 Z","#ff9c6a")
+  +rect(39,26,62,9,3,"url(#gold)",ink,3);
+art("Firework",140,140,group("rotate(38 70 70)",rocket),3);
+// Additive canvas draws use RGB intensity, so the halo falls to black.
+art("Spark",64,64,'<radialGradient id="halo"><stop stop-color="white"/><stop offset=".26" stop-color="#969696"/><stop offset=".58" stop-color="#343434"/><stop offset="1" stop-color="black"/></radialGradient>'+rect(0,0,64,64,0,"url(#halo)"));
 Promise.all(jobs).catch(e=>{console.error(e);process.exitCode=1;});

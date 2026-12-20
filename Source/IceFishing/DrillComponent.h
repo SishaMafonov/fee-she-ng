@@ -93,6 +93,7 @@ public:
 private:
     void DrawFishingResult(const FString& Text, UTexture2D* Icon);
     void DrawFight(const struct FFishingFight& Fight);
+    void DrawFirework(const class UFireworkComponent& Show);
 };
 
 // A single point-sampled data texture shared by all ice plates in this world.

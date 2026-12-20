@@ -7,6 +7,10 @@
 #include "GameFramework/PlayerController.h"
 #include "UObject/ConstructorHelpers.h"
 
+const EPackItem FPackStorage::GridItems[] = {
+    EPackItem::Rod, EPackItem::Container, EPackItem::Bait, EPackItem::Firework
+};
+
 FIntRect FPackStorage::Bounds(EPackItem Item) const
 {
     switch (Item)
@@ -14,20 +18,23 @@ FIntRect FPackStorage::Bounds(EPackItem Item) const
         case EPackItem::Rod: return FIntRect(Rod, Rod + FIntPoint(1, Side));
         case EPackItem::Container: return FIntRect(Container, Container + FIntPoint(3, 2));
         case EPackItem::Bait: return FIntRect(Bait, Bait + FIntPoint(1, 1));
+        case EPackItem::Firework: return HasFirework() ? FIntRect(Rocket, Rocket + FIntPoint(1, 1)) : FIntRect(0,0,0,0);
         default: return FIntRect(0, 0, 0, 0);
     }
 }
 
 EPackItem FPackStorage::At(FIntPoint Cell) const
 {
-    for (auto Item : {EPackItem::Rod, EPackItem::Container, EPackItem::Bait})
+    for (auto Item : GridItems)
         if (Bounds(Item).Contains(Cell)) return Item;
     return EPackItem::None;
 }
 
 int32 FPackStorage::UsedCells() const
 {
-    return Bounds(EPackItem::Rod).Area() + Bounds(EPackItem::Container).Area() + Bounds(EPackItem::Bait).Area();
+    int32 Used = 0;
+    for (auto Item : GridItems) Used += Bounds(Item).Area();
+    return Used;
 }
 
 bool FPackStorage::CanMove(EPackItem Item, FIntPoint Cell) const
@@ -52,8 +59,16 @@ bool FPackStorage::Move(EPackItem Item, FIntPoint Cell)
         case EPackItem::Rod: Rod = Cell; break;
         case EPackItem::Container: Container = Cell; break;
         case EPackItem::Bait: Bait = Cell; break;
+        case EPackItem::Firework: Rocket = Cell; break;
         default: return false;
     }
+    return true;
+}
+
+bool FPackStorage::UseFirework()
+{
+    if (!HasFirework()) return false;
+    Rocket = FIntPoint(-1,-1);
     return true;
 }
 
@@ -131,7 +146,7 @@ UBackpackComponent::UBackpackComponent()
 {
     for (const TCHAR* Name : {TEXT("Panel"), TEXT("Cooler"), TEXT("Rod"), TEXT("RodDetail"),
                               TEXT("Drill"), TEXT("DrillDetail"), TEXT("Tile"), TEXT("Outline"),
-                              TEXT("Bait"), TEXT("BaitEmpty"), TEXT("Rod2"), TEXT("RodDetail2")})
+                              TEXT("Bait"), TEXT("BaitEmpty"), TEXT("Rod2"), TEXT("RodDetail2"), TEXT("Firework")})
     {
         ConstructorHelpers::FObjectFinder<UTexture2D> Asset(*(FString(TEXT("/Game/Backpack/")) + Name));
         if (Asset.Succeeded()) Textures.Add(FName(Name), Asset.Object);

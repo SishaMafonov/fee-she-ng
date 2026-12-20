@@ -14,6 +14,7 @@ struct FFishingFight
     static constexpr int32 FishChance = 35;
     static constexpr float ApproachSeconds = 1.35f;
     static constexpr float EscapeSeconds = 1.6f;
+    static constexpr float BiteSeconds = 10.f;
     static constexpr float SweepSeconds = .6f;
     static constexpr float TargetStart = .43f;
     static constexpr float TargetEnd = .57f;
@@ -49,7 +50,12 @@ struct FFishingFight
     }
 
     float CheckAt(int32 Number) const { return StartedAt + Number * CheckInterval; }
-    float Sweep(float Now) const { return (Now-BiteAt)/SweepSeconds; }
+
+    // Measure from the bite so skipped frames never slow the return trip.
+    float Cycle(float Now) const { return FMath::Fmod(Now-BiteAt,2.f*SweepSeconds)/SweepSeconds; }
+    float Sweep(float Now) const { return 1.f-FMath::Abs(1.f-Cycle(Now)); }
+    static bool InTarget(float Position) { return Position>=TargetStart && Position<=TargetEnd; }
+
     // Keep the float and rod tip in sync with the green band.
     float Tug(float Now) const
     {
@@ -85,10 +91,15 @@ struct FFishingFight
         }
         if (Phase == EPhase::Biting)
         {
-            if (Now >= BiteAt + SweepSeconds) return EResult::Missed;
+            if (Now >= BiteAt + BiteSeconds) return EResult::Missed;
             if (!Click) return EResult::Continue;
-            if (Now < BiteAt + TargetStart*SweepSeconds) return EResult::Early;
-            if (Now > BiteAt + TargetEnd*SweepSeconds) return EResult::Late;
+            const float Position = Sweep(Now);
+            if (!InTarget(Position))
+            {
+                const bool Returning = Cycle(Now)>1.f;
+                const bool Early = Returning ? Position>TargetEnd : Position<TargetStart;
+                return Early ? EResult::Early : EResult::Late;
+            }
             Phase = RodLevel < LakeFish::Species[SpeciesIndex].MinRodLevel ?
                 EPhase::BreakingFree : EPhase::Reeling;
             HookedAt = LastClick = Now;

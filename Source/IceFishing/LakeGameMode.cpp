@@ -2,6 +2,7 @@
 #include "BackpackComponent.h"
 #include "DrillComponent.h"
 #include "FishingComponent.h"
+#include "FireworkComponent.h"
 #include "ThinIce.h"
 #include "TackleShop.h"
 #include "Engine/World.h"
@@ -34,6 +35,7 @@ ALakeWalker::ALakeWalker()
     Backpack = CreateDefaultSubobject<UBackpackComponent>(TEXT("Backpack"));
     Drill = CreateDefaultSubobject<UDrillComponent>(TEXT("Drill"));
     Fishing = CreateDefaultSubobject<UFishingComponent>(TEXT("Fishing"));
+    Firework = CreateDefaultSubobject<UFireworkComponent>(TEXT("Firework"));
     GetCapsuleComponent()->InitCapsuleSize(34.f, 90.f);
     auto* View = CreateDefaultSubobject<UCameraComponent>(TEXT("Eyes"));
     View->SetupAttachment(GetCapsuleComponent());
@@ -54,6 +56,7 @@ void ALakeWalker::SetupPlayerInputComponent(UInputComponent* Input)
     Input->BindAxis("Turn", this, &APawn::AddControllerYawInput);
     Input->BindAxis("LookUp", this, &APawn::AddControllerPitchInput);
     Input->BindAction("Backpack", IE_Pressed, this, &ALakeWalker::ToggleBackpack);
+    Input->BindAction("Firework1", IE_Pressed, Firework, &UFireworkComponent::Place);
     Input->BindAction("Drill", IE_Pressed, this, &ALakeWalker::Interact);
     Input->BindAction("Drill", IE_Released, Drill, &UDrillComponent::Cancel);
     Input->BindAction("FishingRod", IE_Pressed, Fishing, &UFishingComponent::Toggle);
@@ -76,7 +79,8 @@ void ALakeWalker::Walk() { GetCharacterMovement()->MaxWalkSpeed = InShop() ? 200
 void ALakeWalker::Interact()
 {
     if (bSubmerged || Backpack->IsOpen()) return;
-    if (Shop && Shop->Interact(this)) Walk();
+    if (Firework->Light()) { StopJumping(); Walk(); }
+    else if (Shop && Shop->Interact(this)) Walk();
     else Drill->Start();
 }
 

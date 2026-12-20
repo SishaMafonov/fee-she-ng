@@ -41,7 +41,7 @@ void ADrillHUD::DrawFight(const FFishingFight& Fight)
         const float Progress = Fight.Sweep(Now);
         const float Marker = Range*(Progress-.5f);
         const float Band = Range*(Fight.TargetEnd-Fight.TargetStart);
-        const bool Hit = Progress >= Fight.TargetStart && Progress <= Fight.TargetEnd;
+        const bool Hit = Fight.InTarget(Progress);
         Pill(0,-195,128,42,Ink);
         Label(TEXT("BITE!"),0,-196,1.96f,Gold);
         Rect(0,0,50,Range+16,Rim);
