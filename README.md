@@ -1,5 +1,7 @@
 # Ice Fishing
 
+Install Git LFS and run `git lfs install` before cloning. If you already have a checkout, run `git lfs pull` in the project folder before opening Unreal or Blender. Git LFS stores Unreal packages and maps, Blender projects and PNGs under `Art/`.
+
 Open **IceFishing.uproject** in Unreal Engine 4.27.2 and press **Play**. Both the editor and game load `/Game/Maps/WinterLake`.
 
 Use **WASD** to walk, **mouse** to look around, **Left Shift** to run and **Space** to jump.
