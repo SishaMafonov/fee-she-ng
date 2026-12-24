@@ -12,6 +12,11 @@ class ICEFISHING_API ALakeGameMode : public AGameModeBase
 public:
     ALakeGameMode();
     virtual void StartPlay() override;
+    float WeatherIntensity() const;
+
+private:
+    UPROPERTY()
+    class ALakeWeather* Weather;
 };
 
 UCLASS()

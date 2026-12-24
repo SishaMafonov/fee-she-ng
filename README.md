@@ -41,7 +41,7 @@ Maya pays a fixed amount per fish. The starting values use relative Polish price
 
 Press **P** and then **Left Arrow** to jump straight to the [anglerfish](Art/AnglerPortrait.png). Its length includes the glowing lure. Like the beluga, it can appear on any cast with the starter rod.
 
-Edit `FishChance` in `Source/IceFishing/FishingFight.h` to rebalance the chance of finding a fish at each check. Edit `Source/IceFishing/FishSpecies.h` for the species weights and minimum rod levels. Keep the weights positive and their sum at 100. The fishing timing test checks all 100 outcomes.
+Edit the five percentages in `FFishingFight::FishChance` in `Source/IceFishing/FishingFight.h` to rebalance bites by weather. Edit `Source/IceFishing/FishSpecies.h` for the species weights and minimum rod levels. Keep the species weights positive and their sum at 100. The fishing tests check all 100 outcomes for bites and species.
 
 ## Backpack
 
@@ -67,7 +67,19 @@ The player starts on the west bank beside the tackle shop and faces east across 
 
 Each game starts at random with clear skies, light flurries, steady snow, blowing snow or a heavy blizzard. Every **five minutes of game time**, the weather takes one step toward calmer or stormier conditions. The change takes **90 seconds**. Clear skies can only turn snowier, and a blizzard always eases at the next check.
 
-Watch the shoreline fade as the wind picks up. In a blizzard, keep an eye on nearby ice for cracks. The tackle shop stays sheltered while the weather continues outside. Weather does not affect fish odds or the strength of the ice.
+**Steady snow is the best time to fish.** It represents wet snow on Winter Lake. As the wind picks up, the bonus fades. Even in a blizzard, fish bite a little more often than in clear weather. The shop stays sheltered while the weather continues outside.
+
+| Weather | Chance per 5-second check | Chance of a bite across four checks |
+|---|---:|---:|
+| Clear skies | 35% | 82.1% |
+| Light flurries | 40% | 87.0% |
+| Steady wet snow | 50% | 93.8% |
+| Blowing snow | 45% | 90.8% |
+| Heavy blizzard | 38% | 85.2% |
+
+The last column assumes the same weather for the whole cast and uses `1 − (1 − p)⁴`, where `p` is the chance per check. During a transition, each check uses the current weather, with the percentage rounded to the nearest whole number. Once a fish approaches, you still need to hook and land it. Weather leaves species shares, rod requirements, hole depletion and ice strength unchanged.
+
+These are game balance choices. An [open-water study at Escanaba Lake](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0257882) found better walleye trip success under lower light and little support for precipitation alone. [Winter lake research](https://doi.org/10.1029/2020JG006237) describes how fish activity under ice varies with species and light conditions.
 
 To start in a blizzard, run `.\PlayIceFishing.cmd -WeatherLevel=4` in PowerShell. Use 0 for clear skies or 1–3 for intermediate conditions. The usual five-minute checks still apply.
 
@@ -87,7 +99,7 @@ Check the backpack for remaining bait and the sale value of your catch. You can 
 
 Press **F** to take out or put away the rod. Stand still on the ice, aim the centre dot into a drilled hole and **left-click**. The player lifts the rod, swings the bait over the opening and lowers the hook. The float settles on the water with the hook 20 cm below it.
 
-1. **Watch the float.** At 5, 10, 15 and 20 seconds the game checks for a fish, with an independent 35% chance each time. The first success ends the search and a fish swims up to bite. After four misses the line comes back empty, costing one jar in total. This happens on about 18% of uninterrupted casts. Left-clicking while waiting retrieves the line early.
+1. **Watch the float.** At 5, 10, 15 and 20 seconds the game checks for a fish using the [current weather](#weather). The first success ends the search and a fish swims up to bite. After four misses the line comes back empty, costing one jar in total. Left-clicking while waiting retrieves the line early.
 2. **Set the hook.** When a fish bites, the marker moves back and forth for up to **10 seconds**, taking about **0.86 seconds** each way. Watch a few passes to find the rhythm, then left-click once in the green band in either direction. The band spans 43% to 57% of the meter, giving you 120 milliseconds on each of 12 passes. Clicking outside the band or letting time run out loses the fish.
 3. **Hold to reel in.** Keep the left mouse button down after setting the hook, or press and hold it again. The bar starts at **5%** on both rods. Releasing the button costs **1% per second**. Hold again to resume. At **0%** the fish swims away.
 4. **Lift the fish.** At **100%**, an up arrow appears. Push the mouse forward, away from you, within **3 seconds**. You can let go of the button or keep holding it. The camera stays on the hole during the pull. If the countdown runs out, the fish escapes.

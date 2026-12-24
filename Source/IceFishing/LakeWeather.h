@@ -30,6 +30,7 @@ public:
     ALakeWeather();
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
+    float Intensity() const { return LastStorm; }
 
 private:
     friend class FWeatherViews;

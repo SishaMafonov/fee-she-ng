@@ -12,7 +12,17 @@ struct FFishingFight
 
     static constexpr int32 CheckCount = 4;
     static constexpr float CheckInterval = 5.f;
-    static constexpr int32 FishChance = 35;
+    // Per-check percentages from clear to blizzard. Steady snow represents
+    // wet snow. The bonus tapers as it turns into wind-driven snow.
+    static int32 FishChance(float Intensity)
+    {
+        constexpr int32 Chances[] = {35, 40, 50, 45, 38};
+        constexpr int32 Last = UE_ARRAY_COUNT(Chances) - 1;
+        const float Level = FMath::Clamp(Intensity, 0.f, 1.f) * Last;
+        const int32 Low = FMath::Min(FMath::FloorToInt(Level), Last - 1);
+        return FMath::RoundToInt(FMath::Lerp(float(Chances[Low]), float(Chances[Low+1]), Level - Low));
+    }
+
     static constexpr float ApproachSeconds = 1.35f;
     static constexpr float EscapeSeconds = 1.6f;
     static constexpr float BiteSeconds = 10.f;
@@ -73,7 +83,7 @@ struct FFishingFight
             (1.f-FMath::SmoothStep(TargetEnd,TargetEnd+.1f,T));
     }
 
-    EResult Step(float Now, EInput Input, TFunctionRef<int32()> RollPercent)
+    EResult Step(float Now, EInput Input, TFunctionRef<int32()> RollPercent, float WeatherIntensity = 0.f)
     {
         const bool Click = Input == EInput::Press;
         if (Phase == EPhase::Waiting)
@@ -82,7 +92,7 @@ struct FFishingFight
             while (Checks < CheckCount && Now >= CheckAt(Checks+1))
             {
                 ++Checks;
-                if (RollPercent() >= FishChance) continue;
+                if (RollPercent() >= FishChance(WeatherIntensity)) continue;
                 SpeciesIndex = LakeFish::Draw(RollPercent());
                 BiteAt = CheckAt(Checks) + ApproachSeconds;
                 Phase = EPhase::Approaching;

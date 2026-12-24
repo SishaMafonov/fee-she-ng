@@ -1,6 +1,7 @@
 #include "LakeWeather.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "LakeGameMode.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/LightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -76,6 +77,9 @@ public:
         if (Now < Next) return false;
         if (Level >= 0 && !Capturing)
         {
+            const auto* Lake = Weather->GetWorld()->GetAuthGameMode<ALakeGameMode>();
+            if (Test.TestNotNull(TEXT("Lake game mode"), Lake))
+                Test.TestEqual(TEXT("Fishing sees the current weather"), Lake->WeatherIntensity(), Level * .25f);
             Test.TestTrue(TEXT("Denser fog"), Weather->Fog->FogDensity > Density);
             Test.TestTrue(TEXT("Weaker sunlight"), Weather->Sun->Intensity < Sunlight);
             Test.TestEqual(TEXT("Snow outside in unsettled weather"), Weather->Snow->IsVisible(), Level > 0);

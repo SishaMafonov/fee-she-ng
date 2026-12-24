@@ -272,7 +272,9 @@ int32 UFishingComponent::RollPercent()
 
 void UFishingComponent::UpdateFight(float Now, FFishingFight::EInput Input)
 {
-    const auto Outcome = Fight.Step(Now,Input,[this]() { return RollPercent(); });
+    const auto* Lake = GetWorld()->GetAuthGameMode<ALakeGameMode>();
+    const auto Outcome = Fight.Step(Now,Input,[this]() { return RollPercent(); },
+        Lake ? Lake->WeatherIntensity() : 0.f);
     if (Fight.SpeciesIndex != INDEX_NONE) SelectSpecies(Fight.SpeciesIndex);
     if (Outcome != FFishingFight::EResult::Continue) FinishAttempt(Outcome);
 }

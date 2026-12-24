@@ -29,7 +29,12 @@ void ALakeGameMode::StartPlay()
     int32 Seed = static_cast<int32>(FGuid::NewGuid().A);
     FParse::Value(FCommandLine::Get(), TEXT("LakeSeed="), Seed);
     AThinIce::Generate(GetWorld(), Seed);
-    GetWorld()->SpawnActor<ALakeWeather>();
+    Weather = GetWorld()->SpawnActor<ALakeWeather>();
+}
+
+float ALakeGameMode::WeatherIntensity() const
+{
+    return IsValid(Weather) ? Weather->Intensity() : 0.f;
 }
 
 ALakeWalker::ALakeWalker()

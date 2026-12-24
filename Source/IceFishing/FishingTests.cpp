@@ -618,6 +618,44 @@ bool FFishPreviewTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFishingWeatherTest,"IceFishing.Fishing.WeatherOdds",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FFishingWeatherTest::RunTest(const FString& Parameters)
+{
+    using Input = FFishingFight::EInput;
+    constexpr int32 Expected[] = {35,40,50,45,38};
+    for (int32 Level = 0; Level < int32(UE_ARRAY_COUNT(Expected)); ++Level)
+    {
+        int32 Hits = 0;
+        int32 Draws = 0;
+        for (int32 Roll = 0; Roll < 100; ++Roll)
+        {
+            FFishingFight Fight;
+            Fight.Begin(0,1);
+            Fight.Step(5,Input::Tick,[&]() { ++Draws; return Roll; }, Level * .25f);
+            if (Fight.SpeciesIndex == INDEX_NONE) continue;
+            ++Hits;
+            TestEqual(TEXT("Weather leaves the species draw unchanged"), Fight.SpeciesIndex, LakeFish::Draw(Roll));
+        }
+        TestEqual(TEXT("Successful checks per hundred"), Hits, Expected[Level]);
+        TestEqual(TEXT("Only hits spend a species roll"), Draws, 100 + Hits);
+    }
+
+    TestEqual(TEXT("Flurries halfway to steady snow"), FFishingFight::FishChance(.375f), 45);
+    FFishingFight Fight;
+    Fight.Begin(0,1);
+    auto Roll = []() { return 45; };
+    Fight.Step(5,Input::Tick,Roll,.375f);
+    TestEqual(TEXT("First check misses at the threshold"), Fight.SpeciesIndex, INDEX_NONE);
+    Fight.Step(10,Input::Tick,Roll,.40f);
+    TestTrue(TEXT("Next check uses increasing snow on the same cast"),
+        Fight.Checks == 2 && Fight.SpeciesIndex == LakeFish::Draw(45));
+    Fight.Step(15,Input::Tick,Roll,0.f);
+    TestTrue(TEXT("Clearing skies keep the bite"), Fight.Phase == FFishingFight::EPhase::Biting && Fight.Checks == 2);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFightTimingTest,"IceFishing.Fishing.Timing",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 
@@ -651,7 +689,7 @@ bool FFightTimingTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Can withdraw while waiting"),Fight.Step(4.95f,Input::Press,Miss)==Result::Withdraw && Rolls==4);
     Rolls = 0;
     Fight.Begin(0,1);
-    auto LastChance = [&]() { return ++Rolls<=3 ? FFishingFight::FishChance : FFishingFight::FishChance-1; };
+    auto LastChance = [&]() { return ++Rolls<=3 ? FFishingFight::FishChance(0) : FFishingFight::FishChance(0)-1; };
     TestTrue(TEXT("Delayed tick includes final chance"),Fight.Step(20,Input::Tick,LastChance)==Result::Continue &&
         Fight.Checks==4 && Rolls==5 && Fight.Phase==Phase::Approaching);
     Fight.Step(21.5f,Input::Tick,LastChance);
