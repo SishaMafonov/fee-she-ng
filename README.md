@@ -63,6 +63,16 @@ The playable square extends 125 m in each direction from the origin. The lake su
 
 The player starts on the west bank beside the tackle shop and faces east across the ice. The shop interior shares the lake map, so visiting Maya leaves the lake undisturbed.
 
+### Weather
+
+Each game starts at random with clear skies, light flurries, steady snow, blowing snow or a heavy blizzard. Every **five minutes of game time**, the weather takes one step toward calmer or stormier conditions. The change takes **90 seconds**. Clear skies can only turn snowier, and a blizzard always eases at the next check.
+
+Watch the shoreline fade as the wind picks up. In a blizzard, keep an eye on nearby ice for cracks. The tackle shop stays sheltered while the weather continues outside. Weather does not affect fish odds or the strength of the ice.
+
+To start in a blizzard, run `.\PlayIceFishing.cmd -WeatherLevel=4` in PowerShell. Use 0 for clear skies or 1–3 for intermediate conditions. The usual five-minute checks still apply.
+
+The rendered `IceFishing.Weather.` tests with `-LakePhotos` save all five views to `Saved/Screenshots/Windows/Weather0.png` through `Weather4.png`. To regenerate the sky material and snowfall assets, run the Unreal authoring command below with `import_weather.py` after the original lake assets exist.
+
 ## Drilling
 
 Stand still on solid ice, look down about a metre ahead and hold **E** for 2.6 seconds. The drill in Essentials is ready without equipping it. Release E, move, turn away, jump or open the backpack to cancel. Weak ice, shallow water and land are off limits. Leave at least 1.05 metres between hole centres.
@@ -78,13 +88,17 @@ Check the backpack for remaining bait and the sale value of your catch. You can 
 Press **F** to take out or put away the rod. Stand still on the ice, aim the centre dot into a drilled hole and **left-click**. The player lifts the rod, swings the bait over the opening and lowers the hook. The float settles on the water with the hook 20 cm below it.
 
 1. **Watch the float.** At 5, 10, 15 and 20 seconds the game checks for a fish, with an independent 35% chance each time. The first success ends the search and a fish swims up to bite. After four misses the line comes back empty, costing one jar in total. This happens on about 18% of uninterrupted casts. Left-clicking while waiting retrieves the line early.
-2. **Set the hook.** When a fish bites, the marker moves back and forth for up to **10 seconds**, taking **0.6 seconds** each way. Watch a few passes to find the rhythm, then left-click once in the green band in either direction. The band spans 43% to 57% of the meter, giving you 84 milliseconds on each of 17 passes. Clicking outside the band or letting time run out loses the fish.
-3. **Fill the reel bar.** The starter rod begins at **5%** and gains **one point per click**. The level 2 rod begins at **10%** and gains **two points per click**. Every half-second costs one point. Holding the button counts as one press. At **100%** you land the fish. At **0%** it swims away. A fish that's too heavy for your rod breaks free after the hook is set.
-4. **Check the catch.** The fish comes up through the hole and wriggles on the line. A kept fish flops on the ice briefly and counts toward the container immediately. Press **B** and select the container to see totals by species. If all ten spaces are occupied, the fish is released back into the hole. Left-click on the hole to try again.
+2. **Set the hook.** When a fish bites, the marker moves back and forth for up to **10 seconds**, taking about **0.86 seconds** each way. Watch a few passes to find the rhythm, then left-click once in the green band in either direction. The band spans 43% to 57% of the meter, giving you 120 milliseconds on each of 12 passes. Clicking outside the band or letting time run out loses the fish.
+3. **Hold to reel in.** Keep the left mouse button down after setting the hook, or press and hold it again. The bar starts at **5%** on both rods. Releasing the button costs **1% per second**. Hold again to resume. At **0%** the fish swims away.
+4. **Lift the fish.** At **100%**, an up arrow appears. Push the mouse forward, away from you, within **3 seconds**. You can let go of the button or keep holding it. The camera stays on the hole during the pull. If the countdown runs out, the fish escapes.
+5. **Check the catch.** The fish comes up through the hole and wriggles on the line. A kept fish flops on the ice briefly and counts toward the container immediately. Press **B** and select the container to see totals by species. If all ten spaces are occupied, the fish is released back into the hole. Left-click on the hole to try again.
 
-Walking away, jumping or turning away retrieves the line. Opening the backpack, starting the drill or falling through the ice puts the rod away.
+| Fish | Rod needed | Time per 1% | Uninterrupted hold from 5% |
+|---|---|---|---|
+| Small (perch, crucian carp, bream, zander, eel, anglerfish) | Either rod | 100 ms | 9.5 seconds |
+| Big (carp, pike, catfish, beluga) | Level 2 | 350 ms | 33.25 seconds |
 
-Aim for more than two clicks per second on the starter rod or more than one per second on the level 2 rod. The upgrade also lets you land carp, pike, catfish and beluga. The backpack and shop show the gain per click from `FishingFight.h`.
+A big fish breaks free from the starter rod after you set the hook. Walking away, jumping or turning away retrieves the line. Opening the backpack, starting the drill or falling through the ice puts the rod away.
 
 ### When the fish move on
 
@@ -98,18 +112,19 @@ Look for branching cracks. Stepping into the central 2.95 metres of a weak plate
 
 ## Build and test
 
-On a fresh checkout, use Visual Studio 2019 with the C++ game development workload and the Windows 10 SDK. Run these PowerShell commands from the repository root.
+On a fresh checkout, use Visual Studio 2019 with the C++ game development workload and the Windows 10 SDK. To open C++ files from Unreal Editor, right-click `IceFishing.uproject` and choose **Generate Visual Studio project files**. This creates `IceFishing.sln` beside the project. The PowerShell commands below also generate the solution, then build and test the game from the repository root.
 
 ```powershell
 $engine = 'C:\Program Files\Epic Games\UE_4.27\Engine'
 $project = (Resolve-Path .\IceFishing.uproject).Path
+& "$engine\Binaries\DotNET\UnrealBuildTool.exe" -ProjectFiles "-Project=$project" -Game -Rocket -2019
 & "$engine\Build\BatchFiles\Build.bat" IceFishingEditor Win64 Development $project -WaitMutex
 & "$engine\Binaries\Win64\UE4Editor-Cmd.exe" $project -game -NullRHI -NoSound -NoHMD -unattended -nop4 '-ExecCmds=Automation RunTests IceFishing.Lake.RoundTrip' '-TestExit=Automation Test Queue Empty'
 ```
 
 The test checks the starting surface, four boundaries and the walk from shore onto ice and back. To capture the starting view, return view and aerial overview, replace `-NullRHI` with `-RenderOffscreen -dx11 -LakePhotos -windowed -ResX=1600 -ResY=900`. Screenshots go to `Saved/Screenshots`.
 
-Use `Automation RunTests IceFishing.` in the rendered command to include the backpack, drilling, fishing, thin ice and forest tests. The backpack tests exercise grid placement, storage capacity, popup input and returning control to the player. The drilling test checks placement, cancellation, multiple holes and walking over a bore. `IceFishing.Fishing.RodAndHook` checks the rod controls, targeting, hook motion and depth, retrieval, stowing, landing and storing the selected species, losing a fish and releasing a catch when the container is full. `IceFishing.Fishing.Timing` checks the hook window, half-second drain, rod strength, delayed frames and both ends of the reel bar. The thin ice test checks plate placement, backing away, breaking through, keeping gear and running into an existing hole.
+Use `Automation RunTests IceFishing.` in the rendered command to include the backpack, drilling, fishing, thin ice and forest tests. The backpack tests exercise grid placement, storage capacity, popup input and returning control to the player. The drilling test checks placement, cancellation, multiple holes and walking over a bore. `IceFishing.Fishing.RodAndHook` checks the rod controls, targeting, hook motion and depth, retrieval, stowing, landing and storing the selected species, losing a fish and releasing a catch when the container is full. `IceFishing.Fishing.Timing` checks the hook window, hold and release rates, rod strength, delayed frames and the three-second mouse pull. The thin ice test checks plate placement, backing away, breaking through, keeping gear and running into an existing hole.
 
 `IceFishing.Shop.Market` checks purchases, stock limits, sales and insufficient funds. `IceFishing.Shop.Visit` walks to the hut, checks both entrances, trades at the counter and equips the upgraded rod outside. With `-LakePhotos`, see `Saved/Screenshots/Windows/Shop*.png`.
 

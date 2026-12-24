@@ -8,7 +8,7 @@
 void ADrillHUD::DrawFight(const FFishingFight& Fight)
 {
     using Phase = FFishingFight::EPhase;
-    if (Fight.Phase!=Phase::Biting && Fight.Phase!=Phase::Reeling) return;
+    if (Fight.Phase!=Phase::Biting && Fight.Phase!=Phase::Reeling && Fight.Phase!=Phase::Pulling) return;
     const float S = FMath::Min(Canvas->SizeY/900.f, Canvas->SizeX/1180.f);
     const float X = Canvas->SizeX*.5f-264*S, Y = Canvas->SizeY*.5f;
     const float Now = GetWorld()->TimeSeconds;
@@ -67,13 +67,36 @@ void ADrillHUD::DrawFight(const FFishingFight& Fight)
         return;
     }
 
+    if (Fight.Phase==Phase::Pulling)
+    {
+        const float Left = FMath::Max(0.f,Fight.PullUntil-Now);
+        const FLinearColor Clock = Left<=1.f ? FLinearColor(1,.24f,.1f) : Gold;
+        Pill(0,0,164,164,Ink);
+        const float Rise = 48*Fight.PullProgress;
+        const float Tip = -25-Rise-5*FMath::Sin(10*Left);
+        const auto Stroke = [&](float A, float B, float C, float D)
+        {
+            DrawLine(X+A*S,Y+B*S,X+C*S,Y+D*S,Mint,10*S);
+        };
+        Stroke(0,Tip,0,Tip+58);
+        Stroke(-24,Tip+25,0,Tip);
+        Stroke(24,Tip+25,0,Tip);
+        Disc(0,Tip,5,Mint);
+        Label(FString::Printf(TEXT("%.1f s"),Left),0,54,1.9f,Clock);
+        Pill(0,118,354,56,Ink);
+        Label(TEXT("Push the mouse forward!"),0,118,1.65f,White);
+        Pill(0,164,306,14,Ink);
+        Rect(-150+150*Left/Fight.PullSeconds,164,300*Left/Fight.PullSeconds,8,Clock);
+        return;
+    }
+
     // The bar and number read the same integer that decides the catch.
     const FLinearColor Fill = Fight.Progress<=20 ? FLinearColor(1,.17f,.08f) : Mint;
     Rect(0,0,368,108,Ink);
     Rect(0,0,332,144,Ink);
     for (float Side : {-166.f,166.f})
         for (float Edge : {-54.f,54.f}) Disc(Side,Edge,18,Ink);
-    Label(TEXT("REEL IN"),-99,-41,1.8f,Gold);
+    Label(Fight.Held ? TEXT("REELING") : TEXT("REEL IN"),-99,-41,1.8f,Gold);
     Label(FString::Printf(TEXT("%d%%"),Fight.Progress),116,-41,2.1f,White);
     Pill(0,0,324,32,Rim);
     Pill(0,0,320,28,FLinearColor(.015f,.05f,.062f));
@@ -82,8 +105,12 @@ void ADrillHUD::DrawFight(const FFishingFight& Fight)
     for (int32 I=1; I<10; ++I)
         Rect(-160+32*I,0,2,I==5 ? 16 : 8,Ink.CopyWithNewOpacity(.45f));
     Rect(-160+Filled,0,4,22,White);
-    Label(FString::Printf(TEXT("Left click   +%d%%"),Fight.PullForLevel(Fight.RodLevel)),-88,41,1.46f,White);
-    Label(TEXT("Goal   100%"),103,41,1.46f,Mint);
+    Label(Fight.Held ? TEXT("Keep holding!") : TEXT("Hold the left mouse button"),0,41,1.5f,White);
+    if (Fight.Progress>=75)
+    {
+        Pill(0,107,368,46,Ink);
+        Label(TEXT("At 100%, push the mouse forward"),0,107,1.27f,Mint);
+    }
 }
 
 void ADrillHUD::DrawFishingResult(const FString& Text, UTexture2D* Icon)

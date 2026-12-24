@@ -3,10 +3,18 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpression.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "RawMesh.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, LakeEditor)
+
+void ULakeMeshLibrary::SetVertexOffset(UMaterial* Material, UMaterialExpression* Expression)
+{
+    if (Material && Expression && Expression->GetOuter() == Material)
+        Material->WorldPositionOffset.Connect(0, Expression);
+}
 
 AActor* ULakeMeshLibrary::PlaceLakeActor(UWorld* World, TSubclassOf<AActor> ActorType, FVector Location, FRotator Rotation)
 {

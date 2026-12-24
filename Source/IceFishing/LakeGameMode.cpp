@@ -1,4 +1,5 @@
 #include "LakeGameMode.h"
+#include "LakeWeather.h"
 #include "BackpackComponent.h"
 #include "DrillComponent.h"
 #include "FishingComponent.h"
@@ -28,6 +29,7 @@ void ALakeGameMode::StartPlay()
     int32 Seed = static_cast<int32>(FGuid::NewGuid().A);
     FParse::Value(FCommandLine::Get(), TEXT("LakeSeed="), Seed);
     AThinIce::Generate(GetWorld(), Seed);
+    GetWorld()->SpawnActor<ALakeWeather>();
 }
 
 ALakeWalker::ALakeWalker()
@@ -53,14 +55,15 @@ void ALakeWalker::SetupPlayerInputComponent(UInputComponent* Input)
     Super::SetupPlayerInputComponent(Input);
     Input->BindAxis("Forward", this, &ALakeWalker::Forward);
     Input->BindAxis("Right", this, &ALakeWalker::Right);
-    Input->BindAxis("Turn", this, &APawn::AddControllerYawInput);
-    Input->BindAxis("LookUp", this, &APawn::AddControllerPitchInput);
+    Input->BindAxis("Turn", this, &ALakeWalker::Turn);
+    Input->BindAxis("LookUp", this, &ALakeWalker::LookUp);
     Input->BindAction("Backpack", IE_Pressed, this, &ALakeWalker::ToggleBackpack);
     Input->BindAction("Firework1", IE_Pressed, Firework, &UFireworkComponent::Place);
     Input->BindAction("Drill", IE_Pressed, this, &ALakeWalker::Interact);
     Input->BindAction("Drill", IE_Released, Drill, &UDrillComponent::Cancel);
     Input->BindAction("FishingRod", IE_Pressed, Fishing, &UFishingComponent::Toggle);
     Input->BindAction("Fish", IE_Pressed, Fishing, &UFishingComponent::Use);
+    Input->BindAction("Fish", IE_Released, Fishing, &UFishingComponent::Release);
     Input->BindAction("FishPreview", IE_Pressed, Fishing, &UFishingComponent::TogglePreview);
     Input->BindAction("PreviousFish", IE_Pressed, Fishing, &UFishingComponent::PreviousFish);
     Input->BindAction("NextFish", IE_Pressed, Fishing, &UFishingComponent::NextFish);
@@ -72,6 +75,19 @@ void ALakeWalker::SetupPlayerInputComponent(UInputComponent* Input)
 
 void ALakeWalker::Forward(float Amount) { AddMovementInput(GetActorForwardVector(), Amount); }
 void ALakeWalker::Right(float Amount) { AddMovementInput(GetActorRightVector(), Amount); }
+
+void ALakeWalker::Turn(float Amount)
+{
+    if (!Fishing->CapturesMouse()) AddControllerYawInput(Amount);
+}
+
+void ALakeWalker::LookUp(float Amount)
+{
+    // The LookUp axis maps forward mouse travel to a negative value.
+    if (Fishing->CapturesMouse()) Fishing->Pull(-Amount);
+    else AddControllerPitchInput(Amount);
+}
+
 bool ALakeWalker::InShop() const { return Shop && Shop->IsInside(); }
 void ALakeWalker::Run() { if (!Backpack->IsOpen() && !InShop()) GetCharacterMovement()->MaxWalkSpeed = 640.f; }
 void ALakeWalker::Walk() { GetCharacterMovement()->MaxWalkSpeed = InShop() ? 200.f : 360.f; }

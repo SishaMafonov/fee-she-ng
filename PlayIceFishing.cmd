@@ -11,4 +11,4 @@ if not exist "%~dp0Binaries\Win64\UE4Editor-IceFishing.dll" (
     pause
     exit /b 1
 )
-start "" "%editor%" "%~dp0IceFishing.uproject" -game -windowed -ResX=1280 -ResY=720 -dx11 -NoSplash
+start "" "%editor%" "%~dp0IceFishing.uproject" -game -windowed -ResX=1280 -ResY=720 -dx11 -NoSplash %*

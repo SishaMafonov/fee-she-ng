@@ -204,7 +204,7 @@ void UFishingComponent::Use()
     if (!Equipped || Walker->Backpack->IsOpen() || Walker->IsSubmerged()) return;
     if (IsFishing())
     {
-        UpdateFight(GetWorld()->TimeSeconds,true);
+        UpdateFight(GetWorld()->TimeSeconds,FFishingFight::EInput::Press);
         return;
     }
     if (State == ELine::Landed) return;
@@ -237,6 +237,26 @@ void UFishingComponent::Use()
     HintUntil = 0.f;
 }
 
+void UFishingComponent::Release()
+{
+    if (IsFishing() && Fight.Phase == FFishingFight::EPhase::Reeling)
+        UpdateFight(GetWorld()->TimeSeconds,FFishingFight::EInput::Release);
+}
+
+bool UFishingComponent::CapturesMouse() const
+{
+    // Keep the end of the swipe from swinging the camera past the hole.
+    return (IsFishing() && Fight.Phase == FFishingFight::EPhase::Pulling) ||
+        (State == ELine::Landed && GetWorld()->TimeSeconds < LandedAt+.4f);
+}
+
+void UFishingComponent::Pull(float Forward)
+{
+    if (!IsFishing() || Forward==0.f) return;
+    const auto Outcome = Fight.Pull(GetWorld()->TimeSeconds,Forward);
+    if (Outcome != FFishingFight::EResult::Continue) FinishAttempt(Outcome);
+}
+
 int32 UFishingComponent::RollPercent()
 {
 #if WITH_DEV_AUTOMATION_TESTS
@@ -250,9 +270,9 @@ int32 UFishingComponent::RollPercent()
     return FMath::RandHelper(100);
 }
 
-void UFishingComponent::UpdateFight(float Now, bool Click)
+void UFishingComponent::UpdateFight(float Now, FFishingFight::EInput Input)
 {
-    const auto Outcome = Fight.Step(Now,Click,[this]() { return RollPercent(); });
+    const auto Outcome = Fight.Step(Now,Input,[this]() { return RollPercent(); });
     if (Fight.SpeciesIndex != INDEX_NONE) SelectSpecies(Fight.SpeciesIndex);
     if (Outcome != FFishingFight::EResult::Continue) FinishAttempt(Outcome);
 }
@@ -290,7 +310,11 @@ void UFishingComponent::FinishAttempt(FFishingFight::EResult Outcome)
             break;
         case Result::TooSlow:
             FeedbackIcon = LakeFish::Species[SpeciesIndex].Id;
-            Feedback = TEXT("It wiggled free!\nKeep clicking to fill the bar!");
+            Feedback = TEXT("It wiggled free!\nHold the left mouse button to reel in.");
+            break;
+        case Result::MissedPull:
+            FeedbackIcon = LakeFish::Species[SpeciesIndex].Id;
+            Feedback = TEXT("So close!\nAt 100%, push the mouse forward to lift the fish!");
             break;
         case Result::Caught:
         {
@@ -396,7 +420,7 @@ void UFishingComponent::TickComponent(float Delta, ELevelTick Type, FActorCompon
             Fight.Begin(Now,Walker->Backpack->RodLevel);
         }
     }
-    else if (State == ELine::Fishing) UpdateFight(Now,false);
+    else if (State == ELine::Fishing) UpdateFight(Now,FFishingFight::EInput::Tick);
     else if (State == ELine::Landed)
     {
         Cast = 1.f-Ease(DropAt,ReturnAt,Now-LandedAt);
@@ -424,12 +448,14 @@ void UFishingComponent::Pose(const FTransform& Eye, float Time)
     const float Bob = .32f*FMath::Sin(Time*2.35f);
     const bool Biting = IsFishing() && Fight.Phase == FFishingFight::EPhase::Biting;
     const bool Escaping = IsFishing() && Fight.Phase == FFishingFight::EPhase::BreakingFree;
-    const bool Reeling = Escaping || (IsFishing() && Fight.Phase == FFishingFight::EPhase::Reeling);
+    const bool Pulling = IsFishing() && Fight.Phase == FFishingFight::EPhase::Pulling;
+    const bool Reeling = Escaping || Pulling || (IsFishing() && Fight.Phase == FFishingFight::EPhase::Reeling);
     const bool Landed = State == ELine::Landed;
     const float Age = Time-LandedAt;
     const float Display = Landed ? Ease(.4f,1.f,Age) * Cast : 0;
-    const float Turn = Reeling ? Ease(0,.12f,Time-Fight.LastClick) : 0;
-    const float Pull = Reeling ? 2.f+2.6f*FMath::Sin(Turn*PI)+.7f*FMath::Sin(Time*15) : 0;
+    const float Crank = Reeling && Fight.Held ? (Time-Fight.ReelChangedAt)/Fight.SecondsPerPoint() : 0;
+    const float LiftRod = Pulling ? Fight.PullProgress : Landed ? 1.f-Ease(0,.45f,Age) : 0;
+    const float Pull = 12.f*LiftRod + (Reeling ? 2.f+1.3f*FMath::Sin(Crank*PI*.5f)+.7f*FMath::Sin(Time*15) : 0);
     const float Tug = Biting ? Fight.Tug(Time) : 0;
     const FVector Grip(39+Reach*4,21+Reach*2,-14.5f+Bob+Lift*2-3*Reach-28*Raise+Pull*.37f);
     // Finish just above and to the right of the float, leaving the bore visible.
@@ -437,7 +463,7 @@ void UFishingComponent::Pose(const FTransform& Eye, float Time)
                        -41+29*Reach-24*Display,-3+Lift*5);
     const FTransform Frame = FTransform(Aim,Grip)*Eye;
     Rod->SetWorldTransform(Frame);
-    const float Winding = Reeling ? (Fight.Clicks+Turn)*90.f : 0;
+    const float Winding = Reeling ? ((Fight.Held ? Fight.ReelStart+Crank : Fight.Progress)-Fight.StartProgress)*90.f : 0;
     Reel->SetRelativeRotation(FRotator(Winding-1080.f*Ease(.24f,1,Cast),0,0));
 
     const FVector Tip = Frame.TransformPosition(TipEye);

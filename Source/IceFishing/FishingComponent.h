@@ -28,6 +28,9 @@ public:
     void NextFish();
     bool IsPreviewing() const { return Preview; }
     void Use();
+    void Release();
+    bool CapturesMouse() const;
+    void Pull(float Forward);
     void Retrieve();
     void Stow();
 
@@ -57,7 +60,7 @@ private:
     FFishingFight Fight;
     float LandedAt = 0.f;
     bool Kept = false;
-    void UpdateFight(float Now, bool Click);
+    void UpdateFight(float Now, FFishingFight::EInput Input);
     int32 RollPercent();
     void FinishAttempt(FFishingFight::EResult Outcome);
     FString EmptyBaitHint() const;

@@ -15,4 +15,8 @@ public:
     // Read geometry produced by Tools/geometry.py. Only used while authoring the map.
     UFUNCTION(BlueprintCallable, Category="Winter")
     static UStaticMesh* BuildLakeMesh(const FString& Name, UMaterialInterface* Material, bool Collision);
+
+    // UE4 hides MP_WorldPositionOffset from MaterialEditingLibrary in Python.
+    UFUNCTION(BlueprintCallable, Category="Winter")
+    static void SetVertexOffset(UMaterial* Material, class UMaterialExpression* Expression);
 };

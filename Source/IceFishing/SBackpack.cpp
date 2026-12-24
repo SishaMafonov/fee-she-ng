@@ -1,5 +1,4 @@
 #include "SBackpack.h"
-#include "FishingFight.h"
 #include "FishSpecies.h"
 #include "Engine/Texture2D.h"
 #include "Rendering/DrawElements.h"
@@ -249,8 +248,7 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
               640,399,13,Storage.BaitCount() ? Muted : Gold,false);
     else
         Label(Drill ? TEXT("Always carried with you.") : Cooler ? TEXT("Keeps your catch on the ice.") :
-          FString::Printf(TEXT("Start at %d%%   /   +%d%% per click"),
-            FFishingFight::StartForLevel(Pack->RodLevel),FFishingFight::PullForLevel(Pack->RodLevel)),640,399,13,Muted,false);
+          TEXT("Hold left mouse to reel in."),640,399,13,Muted,false);
     if (Selected == EPackItem::Rod)
         Label(Pack->RodLevel==1 ? TEXT("Light fish only") : TEXT("Light and heavy fish"),640,421,12,Gold);
     if (Cooler && Storage.Catch().Num())

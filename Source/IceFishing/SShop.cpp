@@ -1,5 +1,4 @@
 #include "SShop.h"
-#include "FishingFight.h"
 #include "FishSpecies.h"
 #include "Engine/Texture2D.h"
 #include "Rendering/DrawElements.h"
@@ -193,8 +192,7 @@ int32 SShop::OnPaint(const FPaintArgs&,const FGeometry& G,const FSlateRect&,
     Draw("RodDetail2",51,193,134,76);
     Text(TEXT("Level 2 rod"),202,173,21,White);
     Text(TEXT("Lands heavy fish"),203,213,14,Mint,false);
-    Text(FString::Printf(TEXT("Start at %d%%  /  +%d%% per click"),
-        FFishingFight::StartForLevel(2),FFishingFight::PullForLevel(2)),203,242,12,Muted,false);
+    Text(TEXT("Hold left mouse to reel in."),203,242,12,Muted,false);
     Text(FPackStorage::Money(Box.RodPrice),203,272,17,Gold);
     const bool Owned = Pack->RodLevel>=2;
     Button(Upgrade,Owned ? TEXT("Equipped") : TEXT("Buy & equip"),Gold,!Owned && Box.Balance()>=Box.RodPrice,Owned ? 138 : 124);

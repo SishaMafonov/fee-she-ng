@@ -6,8 +6,9 @@
 // One encounter per cast. Both input and tick check the same deadlines.
 struct FFishingFight
 {
-    enum class EPhase { Waiting, Approaching, Biting, Reeling, BreakingFree };
-    enum class EResult { Continue, Withdraw, NoFish, Early, Late, Missed, TooSlow, TooHeavy, Caught };
+    enum class EPhase { Waiting, Approaching, Biting, Reeling, Pulling, BreakingFree };
+    enum class EInput { Tick, Press, Release };
+    enum class EResult { Continue, Withdraw, NoFish, Early, Late, Missed, TooSlow, TooHeavy, MissedPull, Caught };
 
     static constexpr int32 CheckCount = 4;
     static constexpr float CheckInterval = 5.f;
@@ -15,10 +16,13 @@ struct FFishingFight
     static constexpr float ApproachSeconds = 1.35f;
     static constexpr float EscapeSeconds = 1.6f;
     static constexpr float BiteSeconds = 10.f;
-    static constexpr float SweepSeconds = .6f;
+    static constexpr float SweepSeconds = .6f / .7f; // 70% of the original marker speed
     static constexpr float TargetStart = .43f;
     static constexpr float TargetEnd = .57f;
-    static constexpr float DrainSeconds = .5f;
+    static constexpr int32 StartProgress = 5;
+    static constexpr float DrainSeconds = 1.f;
+    static constexpr float PullSeconds = 3.f;
+    static constexpr float PullDistance = 5.f; // About 71 mouse counts at the default sensitivity.
 
     EPhase Phase = EPhase::Waiting;
     float StartedAt = 0;
@@ -27,19 +31,24 @@ struct FFishingFight
     int32 RodLevel = 1;
     float BiteAt = 0;
     float HookedAt = 0;
-    float LastClick = 0;
     int32 Progress = 0;
-    int32 Drains = 0;
-    int32 Clicks = 0;
+    bool Held = false;
+    float ReelChangedAt = 0;
+    int32 ReelStart = 0;
+    float PullUntil = 0;
+    float PullProgress = 0;
 
-    static int32 PullForLevel(int32 Level)
+    float SecondsPerPoint() const
     {
-        return FMath::Clamp(Level,1,5);
+        return LakeFish::Species[SpeciesIndex].MinRodLevel > 1 ? .35f : .1f;
     }
 
-    static int32 StartForLevel(int32 Level)
+    EResult Pull(float Now, float Forward)
     {
-        return 5 * FMath::Clamp(Level,1,5);
+        if (Phase != EPhase::Pulling) return EResult::Continue;
+        if (Now >= PullUntil) return EResult::MissedPull;
+        PullProgress = FMath::Clamp(PullProgress + Forward/PullDistance,0.f,1.f);
+        return PullProgress >= 1.f ? EResult::Caught : EResult::Continue;
     }
 
     void Begin(float Now, int32 Level)
@@ -64,8 +73,9 @@ struct FFishingFight
             (1.f-FMath::SmoothStep(TargetEnd,TargetEnd+.1f,T));
     }
 
-    EResult Step(float Now, bool Click, TFunctionRef<int32()> RollPercent)
+    EResult Step(float Now, EInput Input, TFunctionRef<int32()> RollPercent)
     {
+        const bool Click = Input == EInput::Press;
         if (Phase == EPhase::Waiting)
         {
             // Use cast-relative deadlines even if a slow frame spans several checks.
@@ -102,26 +112,36 @@ struct FFishingFight
             }
             Phase = RodLevel < LakeFish::Species[SpeciesIndex].MinRodLevel ?
                 EPhase::BreakingFree : EPhase::Reeling;
-            HookedAt = LastClick = Now;
-            Progress = StartForLevel(RodLevel);
+            HookedAt = ReelChangedAt = Now;
+            Progress = ReelStart = StartProgress;
+            Held = Phase == EPhase::Reeling;
             return EResult::Continue;
         }
         if (Phase == EPhase::BreakingFree)
             return Now >= HookedAt + EscapeSeconds ? EResult::TooHeavy : EResult::Continue;
 
-        // Account for every half-second even on a slow frame. A click cannot
-        // rescue a fish that already reached zero, or reset the drain clock.
-        while (Now >= HookedAt+(Drains+1)*DrainSeconds)
+        if (Phase == EPhase::Pulling) return Pull(Now,0);
+
+        // Settle the previous button state first, including any skipped frames.
+        // Measure from the last transition to avoid accumulating clock drift.
+        const float Interval = Held ? SecondsPerPoint() : DrainSeconds;
+        while (Now >= ReelChangedAt + (FMath::Abs(Progress-ReelStart)+1)*Interval)
         {
-            ++Drains;
-            if (--Progress==0) return EResult::TooSlow;
+            Progress += Held ? 1 : -1;
+            if (Progress==0) return EResult::TooSlow;
+            if (Progress==100)
+            {
+                Phase = EPhase::Pulling;
+                Held = false;
+                PullUntil = ReelChangedAt + (100-ReelStart)*Interval + PullSeconds;
+                return Pull(Now,0);
+            }
         }
-        if (Click)
+        if (Input != EInput::Tick && Click != Held)
         {
-            ++Clicks;
-            LastClick = Now;
-            Progress = FMath::Min(100,Progress+PullForLevel(RodLevel));
-            if (Progress==100) return EResult::Caught;
+            Held = Click;
+            ReelChangedAt = Now;
+            ReelStart = Progress;
         }
         return EResult::Continue;
     }

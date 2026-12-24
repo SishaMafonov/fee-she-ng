@@ -45,6 +45,8 @@ private:
     void TryJump();
     void Forward(float Amount);
     void Right(float Amount);
+    void Turn(float Amount);
+    void LookUp(float Amount);
     void Run();
     void Walk();
 };
