@@ -26,6 +26,7 @@ private:
     TWeakObjectPtr<UBackpackComponent> Pack;
     TMap<FName, FSlateBrush> Brushes;
     EPackItem Selected = EPackItem::Container;
+    int32 SelectedStack = 0;
     FVector2D Pointer = FVector2D(-1,-1);
     FVector2D Press;
     FIntPoint GrabCell;

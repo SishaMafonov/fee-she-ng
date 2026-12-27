@@ -67,9 +67,10 @@ void ALakeWalker::SetupPlayerInputComponent(UInputComponent* Input)
     Input->BindAction("Drill", IE_Pressed, this, &ALakeWalker::Interact);
     Input->BindAction("Drill", IE_Released, Drill, &UDrillComponent::Cancel);
     Input->BindAction("FishingRod", IE_Pressed, Fishing, &UFishingComponent::Toggle);
+    Input->BindAction("ChangeBait", IE_Pressed, Fishing, &UFishingComponent::ChangeBait);
     Input->BindAction("Fish", IE_Pressed, Fishing, &UFishingComponent::Use);
     Input->BindAction("Fish", IE_Released, Fishing, &UFishingComponent::Release);
-    Input->BindAction("FishPreview", IE_Pressed, Fishing, &UFishingComponent::TogglePreview);
+    Input->BindAction("FishPreview", IE_Pressed, Fishing, &UFishingComponent::ToggleAlmanac);
     Input->BindAction("PreviousFish", IE_Pressed, Fishing, &UFishingComponent::PreviousFish);
     Input->BindAction("NextFish", IE_Pressed, Fishing, &UFishingComponent::NextFish);
     Input->BindAction("Jump", IE_Pressed, this, &ALakeWalker::TryJump);

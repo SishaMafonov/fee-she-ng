@@ -22,13 +22,20 @@ bool FMarketTest::RunTest(const FString& Parameters)
 {
     FPackStorage Box;
     int32 Level = 1;
-    TestTrue(TEXT("Starting stock"),Box.Balance()==10000 && Box.BaitStock()==100 && Box.BaitCount()==10);
-    TestFalse(TEXT("No credit"),Box.UpgradeRod(Level) || Box.BuyJars(11));
+    TestTrue(TEXT("Starting stock"),Box.Balance()==10000 && Box.JarStock()==100 && Box.BaitCount()==10);
+    TestFalse(TEXT("No credit for rod"),Box.UpgradeRod(Level));
     TestFalse(TEXT("Invalid quantity"),Box.BuyJars(0) || Box.BuyJars(-1) || Box.BuyJars(MAX_int32));
-    TestTrue(TEXT("Exact funds"),Box.BuyJars(10) && Box.Balance()==0 && Box.BaitCount()==20);
+    TestTrue(TEXT("Fill starter cell"),Box.BuyJars(9) && Box.BaitCount()==100 && Box.UsedCells()==18);
+    TestTrue(TEXT("Next jar skips the rocket"),Box.BuyJars(1) && Box.Balance()==0 && Box.BaitCount()==110 &&
+        Box.BaitIndexAt({6,0})==1 && Box.UsedCells()==19 && Box.JarStock()==90);
+    auto EmptyBait = [&Box]() {
+        for (int32 I=Box.BaitCount(); I>0; --I) Box.UseBait();
+    };
+    EmptyBait();
+    TestTrue(TEXT("No credit for bait"),!Box.BuyJars(1) && Box.BaitCount()==0 && Box.JarStock()==90);
     for (const auto& Species : LakeFish::Species)
     {
-        TestTrue(Species.Label,Species.PriceCents()>Box.JarPrice);
+        TestTrue(Species.Label,Species.PriceCents()>LakeBait::Get(EBait::Worms).JarPrice);
         Box.StoreFish(Species.Id);
     }
     const int32 Total = Box.CatchValue();
@@ -37,8 +44,30 @@ bool FMarketTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("No double sale"),!Box.SellOne(TEXT("Perch")));
     TestTrue(TEXT("Empty the container"),Box.SellAll()==Total-4000 && Box.Catch().Num()==0 && !Box.SellAll());
     TestTrue(TEXT("Upgrade exactly once"),Box.UpgradeRod(Level) && Level==2 && !Box.UpgradeRod(Level) && Box.Balance()==Total-50000);
-    TestTrue(TEXT("Insufficient stock is atomic"),!Box.BuyJars(91) && Box.BaitStock()==90);
-    TestTrue(TEXT("Sold out"),Box.BuyJars(90) && Box.BaitCount()==110 && Box.BaitStock()==0 && !Box.BuyJars(1));
+    TestTrue(TEXT("Bulk purchase wraps to the next row"),Box.BuyJars(89) && Box.JarStock()==1 &&
+        Box.BaitCount()==890 && Box.JarCount()==89 && Box.UsedCells()==26 && Box.BaitIndexAt({4,1})==5 &&
+        Box.BaitIndexAt({7,1})==8 && Box.BaitStacks()[8].Units==90);
+    EmptyBait();
+    TestTrue(TEXT("Only original empty jar remains"),Box.UsedCells()==18 && Box.BaitIndexAt({4,0})==0);
+    const int32 Balance = Box.Balance();
+    TestTrue(TEXT("Insufficient stock is atomic"),!Box.BuyJars(2) && Box.JarStock()==1 &&
+        Box.Balance()==Balance && Box.BaitCount()==0);
+    TestTrue(TEXT("Sold out"),Box.BuyJars(1) && Box.BaitCount()==10 && Box.JarStock()==0 && !Box.BuyJars(1));
+    TestTrue(TEXT("Independent shop stocks"),Box.JarStock(EBait::Sweetcorn)==100 && Box.JarsAvailable(EBait::Worms)==0);
+    FPackStorage Market;
+    TestTrue(TEXT("Expensive bait requires a sale"),!Market.BuyJars(1,EBait::Anchovies) &&
+        Market.Balance()==10000 && Market.JarStock(EBait::Anchovies)==100 && Market.UsedCells()==18);
+    Market.StoreFish(TEXT("Angler"));
+    Market.SellAll();
+    for (int32 I=0; I<LakeBait::Count; ++I)
+    {
+        const auto Type = EBait(I);
+        const auto Cost = LakeBait::Get(Type).JarPrice;
+        const int32 Before = Market.Balance();
+        TestTrue(TEXT("Increasing prices"),!I || Cost>LakeBait::Types[I-1].JarPrice);
+        TestTrue(TEXT("Selected jar price and stock"),Market.BuyJars(1,Type) &&
+            Market.Balance()==Before-Cost && Market.JarStock(Type)==99 && Market.BaitCount(Type)==(I ? 10 : 20));
+    }
     return true;
 }
 
@@ -125,6 +154,8 @@ namespace
                     Pack->RodLevel = 1;
                     for (const auto& Entry : LakeFish::Species)
                         Test.TestTrue(Entry.Label,Pack->Art(Entry.Id)!=nullptr);
+                    for (const auto& Type : LakeBait::Types)
+                        Test.TestNotNull(Type.Label,Pack->Art(Type.Icon));
                     for (auto Id : {TEXT("Perch"),TEXT("Perch"),TEXT("Bream"),TEXT("Zander"),TEXT("Angler")})
                         Box.StoreFish(Id);
                     Value = Box.CatchValue();
@@ -196,15 +227,34 @@ namespace
                     Click(*Focus,{302,535});
                     Click(*Focus,{195,535});
                     Click(*Focus,{197,605});
-                    Test.TestTrue(TEXT("Buy two"),Box.BaitCount()==12 && Box.BaitStock()==98 && Box.Balance()==Value-42000);
+                    Test.TestTrue(TEXT("Two jars add twenty worms"),Box.BaitCount()==30 && Box.JarStock()==98 && Box.Balance()==Value-42000);
                     break;
                 case 11:
                     Photo(TEXT("ShopBought"));
                     break;
                 case 12:
+                    for (int32 I=0; I<8; ++I) Click(*Focus,{302,535});
+                    Click(*Focus,{197,605});
+                    Test.TestTrue(TEXT("Shop splits nine jars across two cells"),Box.BaitIndexAt({6,0})==1 &&
+                        Box.BaitStacks()[0].Units==100 && Box.BaitStacks()[1].Units==20 && Box.JarCount()==12);
+                    Click(*Focus,{390,426});
+                    Click(*Focus,{197,605});
+                    Test.TestTrue(TEXT("No credit for anchovies"),Box.BaitCount(EBait::Anchovies)==0 && Box.Balance()==Value-51000);
+                    Click(*Focus,{313,426});
+                    Click(*Focus,{197,605});
+                    Test.TestTrue(TEXT("Shrimp tab buys shrimp only"),Box.BaitCount(EBait::Shrimp)==10 &&
+                        Box.JarStock(EBait::Shrimp)==99 && Box.BaitCount()==120);
+                    Step = 30;
+                    break;
+                case 30:
+                    Photo(TEXT("ShopShrimp"));
+                    break;
+                case 31:
+                    if (!Test.TestTrue(TEXT("Bait shop still focused"),Focus.IsValid() && Focus->GetType()==TEXT("SShop"))) return End();
                     Focus->OnKeyDown(Focus->GetCachedGeometry(),FKeyEvent(EKeys::Escape,FModifierKeysState(),0,false,0,0));
                     Test.TestFalse(TEXT("Close restores game"),Pack->IsOpen() || PC->IsMoveInputIgnored() || PC->IsLookInputIgnored());
                     PC->SetControlRotation(FRotator(-6,180,0));
+                    Step = 13;
                     break;
                 case 13:
                     Photo(TEXT("ShopExit"));
@@ -222,8 +272,8 @@ namespace
                     break;
                 case 15:
                     Test.TestTrue(TEXT("Back outside"),!Pawn->InShop() && Movement->IsMovingOnGround());
-                    Test.TestTrue(TEXT("Transactions survive exit"),Box.BaitCount()==12 && Box.BaitStock()==98 &&
-                        Box.Balance()==Value-42000 && Pack->RodLevel==2);
+                    Test.TestTrue(TEXT("Transactions survive exit"),Box.BaitCount()==120 && Box.JarStock()==89 &&
+                        Box.Balance()==Value-63000 && Box.BaitCount(EBait::Shrimp)==10 && Pack->RodLevel==2);
                     Tap(EKeys::F);
                     break;
                 case 16:
@@ -244,7 +294,7 @@ namespace
                     Next = Now+.9f;
                     break;
                 case 19:
-                    Test.TestTrue(TEXT("Lake-side door and revisit"),Pawn->InShop() && Box.BaitStock()==98);
+                    Test.TestTrue(TEXT("Lake-side door and revisit"),Pawn->InShop() && Box.JarStock()==89);
                     PC->SetControlRotation(FRotator(0,180,0));
                     break;
                 case 20:

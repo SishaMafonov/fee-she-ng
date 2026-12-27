@@ -25,16 +25,36 @@ bool FGridTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Single use"),Grid.UseFirework() && !Grid.UseFirework());
     TestTrue(TEXT("Cell freed"),Grid.At({8,9})==EPackItem::None && Grid.UsedCells()==17);
     TestFalse(TEXT("Cannot move a used rocket"),Grid.Move(EPackItem::Firework,{1,2}));
-    TestEqual(TEXT("Ten jars"), Grid.BaitCount(), 10);
+    TestTrue(TEXT("One starter jar of ten worms"),Grid.JarCount()==1 && Grid.BaitCount()==10);
+    TestTrue(TEXT("Only worms at the start"),Grid.EquippedBait()==EBait::Worms && !Grid.HasOtherBait() &&
+        !Grid.EquipBait(EBait::Minnows) && !Grid.CycleBait());
     TestTrue(TEXT("Bait in one cell"),Grid.At({4,0})==EPackItem::Bait && Grid.Bounds(EPackItem::Bait).Area()==1);
     TestFalse(TEXT("Bait cannot overlap rod"),Grid.Move(EPackItem::Bait,{0,8}));
     TestFalse(TEXT("Container cannot overlap bait"),Grid.Move(EPackItem::Container,{3,0}));
     TestTrue(TEXT("Move bait"),Grid.Move(EPackItem::Bait,{6,6}));
     TestTrue(TEXT("Original slot freed"),Grid.At({4,0})==EPackItem::None);
     for (int32 I=10; I>0; --I)
-        TestTrue(TEXT("One jar per use"),Grid.UseBait() && Grid.BaitCount()==I-1);
-    TestFalse(TEXT("No eleventh jar"),Grid.UseBait());
+        TestTrue(TEXT("One worm per use"),Grid.UseBait() && Grid.BaitCount()==I-1);
+    TestFalse(TEXT("No eleventh worm"),Grid.UseBait());
     TestTrue(TEXT("Empty stack still visible"),Grid.BaitCount()==0 && Grid.At({6,6})==EPackItem::Bait);
+    TestTrue(TEXT("Two jars refill the moved stack"),Grid.BuyJars(2) && Grid.BaitCount()==20 &&
+        Grid.JarCount()==2 && Grid.Balance()==8000 && Grid.At({6,6})==EPackItem::Bait);
+    TestTrue(TEXT("A partial jar still occupies one spot"),Grid.UseBait() && Grid.BaitCount()==19 && Grid.JarCount()==2);
+    TestTrue(TEXT("Ten jars stay in one cell"),Grid.BuyJars(8) && Grid.BaitCount()==99 &&
+        Grid.JarCount()==10 && Grid.UsedCells()==17);
+    Grid.StoreFish(TEXT("Perch"));
+    Grid.SellAll();
+    TestTrue(TEXT("Full jars cannot split across cells"),Grid.BuyJars(2) && Grid.BaitCount()==119 &&
+        Grid.BaitStacks().Num()==2 && Grid.BaitStacks()[0].Units==99 && Grid.BaitStacks()[1].Units==20 &&
+        Grid.BaitIndexAt({4,0})==1 && Grid.UsedCells()==18);
+    TestFalse(TEXT("Bait stacks cannot overlap"),Grid.Move(EPackItem::Bait,{6,6},1));
+    TestFalse(TEXT("Overflow cell blocks the container"),Grid.Move(EPackItem::Container,{4,0}));
+    for (int32 I=0; I<20; ++I) Grid.UseBait();
+    TestTrue(TEXT("Overflow cell freed first"),Grid.At({4,0})==EPackItem::None && Grid.UsedCells()==17 &&
+        Grid.BaitCount()==99 && Grid.BaitIndexAt({6,6})==0);
+    for (int32 I=0; I<9; ++I) Grid.UseBait();
+    TestTrue(TEXT("Refill the existing stack first"),Grid.BuyJars(1) && Grid.BaitCount()==100 &&
+        Grid.JarCount()==10 && Grid.UsedCells()==17);
     for (int32 Row = 0; Row < 10; ++Row)
         TestTrue(TEXT("Entire rod column"), Grid.At({0, Row}) == EPackItem::Rod);
     TestFalse(TEXT("Rod cannot overlap container"), Grid.Move(EPackItem::Rod, {2,0}));
@@ -51,6 +71,20 @@ bool FGridTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Full container"), Grid.StoreFish(TEXT("Pike")));
     TestTrue(TEXT("Move filled container"), Grid.Move(EPackItem::Container, {2,2}));
     TestEqual(TEXT("Catch preserved"), Grid.Catch().Num(), FPackStorage::FishCapacity);
+    FPackStorage Mixed;
+    Mixed.StoreFish(TEXT("Angler"));
+    Mixed.SellAll();
+    TestTrue(TEXT("Different types use separate cells"),Mixed.BuyJars(10,EBait::Sweetcorn) &&
+        Mixed.BuyJars(1,EBait::Shrimp) && Mixed.BuyJars(1,EBait::Sweetcorn) &&
+        Mixed.BaitStacks().Num()==4 && Mixed.BaitStacks()[1].Units==100 &&
+        Mixed.BaitStacks()[2].Type==EBait::Shrimp && Mixed.BaitStacks()[3].Type==EBait::Sweetcorn);
+    TestTrue(TEXT("A purchase leaves the current bait equipped"),Mixed.EquippedBait()==EBait::Worms &&
+        Mixed.BaitCount()==10 && Mixed.BaitCount(EBait::Sweetcorn)==110 && Mixed.CycleBait());
+    TestTrue(TEXT("Use only newest matching stack"),Mixed.UseBait() && Mixed.BaitStacks()[3].Units==9 &&
+        Mixed.BaitCount(EBait::Shrimp)==10 && Mixed.BaitCount(EBait::Worms)==10);
+    for (int32 I=0; I<109; ++I) Mixed.UseBait();
+    TestTrue(TEXT("No fallback spending when empty"),!Mixed.UseBait() && Mixed.BaitStacks().Num()==2 &&
+        Mixed.HasOtherBait() && Mixed.CycleBait() && Mixed.EquippedBait()==EBait::Shrimp && Mixed.BaitCount()==10);
     return true;
 }
 
@@ -123,6 +157,10 @@ namespace
                 case 12:
                 case 13:
                 case 14:
+                case 15:
+                case 16:
+                case 17:
+                case 18:
                     if (!Test.TestTrue(TEXT("Pack focused"),Focus.IsValid() && Focus->GetType()==TEXT("SBackpack")))
                     {
                         Pack->Close();
@@ -163,28 +201,55 @@ namespace
                     }
                     else if (Step==9)
                     {
-                        for (int32 I=0; I<10; ++I) Pack->Storage.UseBait();
+                        Test.TestTrue(TEXT("Buy past the first cell"),Pack->Storage.BuyJars(10) &&
+                            Pack->Storage.BaitIndexAt({0,0})==1);
+                        Drag(*Focus,{74,166},{237,272});
+                        Test.TestTrue(TEXT("Move just the overflow stack"),Pack->Storage.BaitIndexAt({3,2})==1 &&
+                            Pack->Storage.BaitIndexAt({2,2})==0 && Pack->Storage.At({0,0})==EPackItem::None);
                     }
                     else if (Step==10)
                     {
-                        Photo(TEXT("BackpackBaitEmpty"));
+                        Photo(TEXT("BackpackBaitStacks"));
                     }
                     else if (Step==11)
                     {
-                        Drag(*Focus,{688,635},{688,635});
+                        Drag(*Focus,{180,272},{180,272});
+                        for (int32 I=0; I<110; ++I) Pack->Storage.UseBait();
                     }
                     else if (Step==12)
                     {
-                        Photo(TEXT("BackpackDrill"));
+                        Photo(TEXT("BackpackBaitEmpty"));
                     }
                     else if (Step==13)
                     {
-                        Drag(*Focus,{343,166},{343,166});
+                        Drag(*Focus,{688,635},{688,635});
                     }
                     else if (Step==14)
                     {
+                        Photo(TEXT("BackpackDrill"));
+                    }
+                    else if (Step==15)
+                    {
+                        Drag(*Focus,{343,166},{343,166});
+                    }
+                    else if (Step==16)
+                    {
                         Photo(TEXT("BackpackFirework"));
                     }
+                    else if (Step==17)
+                    {
+                        auto& Box = Pack->Storage;
+                        Box.SellAll();
+                        for (int32 I=1; I<LakeBait::Count; ++I)
+                            Test.TestTrue(TEXT("Add a new jar"),Box.BuyJars(1,EBait(I)));
+                        Test.TestTrue(TEXT("Empty pack uses purchase"),Box.EquippedBait()==EBait::Sweetcorn);
+                        Drag(*Focus,{236,166},{236,272});
+                        Test.TestTrue(TEXT("Dragging does not equip"),Box.EquippedBait()==EBait::Sweetcorn &&
+                            Box.BaitIndexAt({3,2})==4);
+                        Drag(*Focus,{236,272},{236,272});
+                        Test.TestTrue(TEXT("Click equips moved jar"),Box.EquippedBait()==EBait::Anchovies);
+                    }
+                    else if (Step==18) Photo(TEXT("BackpackMixedBait"));
                     else
                     {
                         Drag(*Focus,{931,54},{931,54});
@@ -193,7 +258,7 @@ namespace
                         Pack->Open(PC);
                         Test.TestTrue(TEXT("Placement survives reopen"),Pack->Storage.At({9,0})==EPackItem::Rod);
                         Test.TestTrue(TEXT("No refill on reopen"),Pack->Storage.At({2,2})==EPackItem::Bait &&
-                            Pack->Storage.BaitCount()==0);
+                            Pack->Storage.BaitCount(EBait::Worms)==0 && Pack->Storage.EquippedBait()==EBait::Anchovies);
                         const auto Reopened = FSlateApplication::Get().GetKeyboardFocusedWidget();
                         if (Reopened.IsValid())
                         {

@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "BackpackComponent.h"
+#include "FishAlmanac.h"
 #include "FishSpecies.h"
 #include "Engine/SkeletalMesh.h"
 #include "DrillComponent.h"
@@ -12,9 +13,12 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UnrealClient.h"
 
 namespace
@@ -31,17 +35,165 @@ namespace
             Player->GetCurrentAsset()->GetName()==FString(TEXT("A_"))+SpeciesId(Fish)+TEXT("_")+Clip;
     }
 
+    // Exercise real save/load without reading or changing the player's catches.
+    struct FTestAlmanac
+    {
+        const FString Slot = TEXT("AlmanacTest_")+FGuid::NewGuid().ToString();
+        TWeakObjectPtr<UFishingComponent> Rod;
+        TStrongObjectPtr<UFishAlmanac> Original;
+
+        explicit FTestAlmanac(ALakeWalker* P) : Rod(P->Fishing), Original(Rod->Almanac) { Reload(); }
+        void Reload() { Rod->Almanac = UFishAlmanac::Load(Slot); }
+        ~FTestAlmanac()
+        {
+            if (Rod.IsValid()) Rod->Almanac = Original.Get();
+            if (UGameplayStatics::DoesSaveGameExist(Slot,0)) UGameplayStatics::DeleteGameInSlot(Slot,0);
+        }
+    };
+
+    class FAlmanacVisit final : public IAutomationLatentCommand
+    {
+        FAutomationTestBase& Test;
+        TWeakObjectPtr<ALakeWalker> Pawn;
+        FTestAlmanac Saves;
+        int32 Step = 0;
+        float Next = 0;
+
+        void Photo(const TCHAR* Name)
+        {
+            if (FParse::Param(FCommandLine::Get(),TEXT("LakePhotos")))
+                FScreenshotRequest::RequestScreenshot(FString(Name)+TEXT(".png"),true,false);
+        }
+
+    public:
+        FAlmanacVisit(FAutomationTestBase& T, ALakeWalker* P) : Test(T),Pawn(P),Saves(P) {}
+
+        virtual bool Update() override
+        {
+            if (!Test.TestTrue(TEXT("Walker present"),Pawn.IsValid())) return true;
+            const float Time = Pawn->GetWorld()->TimeSeconds;
+            if (Time<Next) return false;
+            Next = Time+.55f;
+            auto* PC = CastChecked<APlayerController>(Pawn->GetController());
+            auto* Rod = Pawn->Fishing;
+            auto* Pack = Pawn->Backpack;
+            auto* Book = Rod->Almanac;
+            auto Focus = FSlateApplication::Get().GetKeyboardFocusedWidget();
+            if (Pack->IsAlmanacOpen() && !Test.TestTrue(TEXT("Almanac focused"),
+                Focus.IsValid() && Focus->GetType()==TEXT("SFishAlmanac")))
+            {
+                Pack->Close();
+                return true;
+            }
+            auto Key = [&](FKey K) {
+                if (!Focus.IsValid()) return;
+                Focus->OnKeyDown(Focus->GetCachedGeometry(),FKeyEvent(K,FModifierKeysState(),0,false,0,0));
+            };
+            auto Tap = [&](FKey K) {
+                PC->InputKey(K,IE_Pressed,1,false);
+                PC->InputKey(K,IE_Released,0,false);
+            };
+            auto* Fish = FindObjectFast<USkeletalMeshComponent>(Pawn.Get(),TEXT("CatchFish"));
+            switch (Step++)
+            {
+            case 0:
+                Test.TestFalse(TEXT("New lake is locked"),Rod->IsNextLevelUnlocked());
+                Test.TestFalse(TEXT("Invalid catch rejected"),Book->RecordCatch(INDEX_NONE));
+                Tap(EKeys::P);
+                break;
+            case 1:
+                if (!Test.TestTrue(TEXT("P opens almanac"),Pack->IsAlmanacOpen())) return true;
+                Test.TestTrue(TEXT("Modal input"),PC->IsMoveInputIgnored() && PC->IsLookInputIgnored() && PC->bShowMouseCursor);
+                Key(EKeys::Enter);
+                Rod->NextFish();
+                Rod->Use();
+                Test.TestTrue(TEXT("Locked fish stay hidden"),Pack->IsAlmanacOpen() && !Rod->IsPreviewing() &&
+                    !Fish->IsVisible() && Book->Count()==0);
+                Photo(TEXT("AlmanacEmpty"));
+                break;
+            case 2:
+                Key(EKeys::P);
+                Test.TestFalse(TEXT("P closes and restores input"),Pack->IsOpen() || PC->IsMoveInputIgnored() ||
+                    PC->IsLookInputIgnored() || PC->bShowMouseCursor);
+                Test.TestTrue(TEXT("First catch"),Book->RecordCatch(0));
+                Test.TestFalse(TEXT("Duplicate ignored"),Book->RecordCatch(0));
+                Book->RecordCatch(4);
+                Book->RecordCatch(9);
+                Saves.Reload();
+                Tap(EKeys::P);
+                break;
+            case 3:
+                Test.TestTrue(TEXT("Partial collection reloaded"),Book->Count()==3 && Book->HasCaught(0) &&
+                    Book->HasCaught(4) && Book->HasCaught(9) && !Rod->IsNextLevelUnlocked());
+                Photo(TEXT("AlmanacPartial"));
+                break;
+            case 4:
+            {
+                if (!Test.TestTrue(TEXT("Ready to click"),Pack->IsAlmanacOpen())) return true;
+                const FGeometry G = Focus->GetCachedGeometry();
+                const auto Size = G.GetLocalSize();
+                const float Scale = FMath::Min(1.5f,(Size/FVector2D(1160,716)).GetMin()*.94f);
+                auto Click = [&](FVector2D P) {
+                    const auto Pos = G.LocalToAbsolute((P-FVector2D(580,358))*Scale+Size*.5f);
+                    const FPointerEvent E(0,Pos,Pos,{EKeys::LeftMouseButton},EKeys::LeftMouseButton,0,FModifierKeysState());
+                    Focus->OnMouseButtonDown(G,E);
+                    Focus->OnMouseButtonUp(G,E);
+                };
+                Click({358,234});
+                Test.TestTrue(TEXT("Locked click cannot animate"),Pack->IsAlmanacOpen() && !Rod->IsPreviewing());
+                Click({136,234});
+                Test.TestTrue(TEXT("Caught click plays perch"),!Pack->IsOpen() && Playing(Fish,TEXT("Idle")) &&
+                    SpeciesId(Fish)==TEXT("Perch"));
+                Tap(EKeys::Right);
+                break;
+            }
+            case 5:
+                Test.TestEqual(TEXT("Right skips locked fish"),SpeciesId(Fish),FString(TEXT("Pike")));
+                Tap(EKeys::Left);
+                break;
+            case 6:
+                Test.TestEqual(TEXT("Left skips locked fish"),SpeciesId(Fish),FString(TEXT("Perch")));
+                Tap(EKeys::P);
+                break;
+            case 7:
+                Test.TestTrue(TEXT("P returns to the list"),Pack->IsAlmanacOpen() && !Rod->IsPreviewing());
+                Key(EKeys::Escape);
+                for (int32 I=0; I<LakeFish::Count; ++I)
+                    if (I!=8) Book->RecordCatch(I);
+                Test.TestTrue(TEXT("Nine species are insufficient"),Book->Count()==LakeFish::Count-1 && !Rod->IsNextLevelUnlocked());
+                Book->RecordCatch(8);
+                Test.TestTrue(TEXT("Final species unlocks next level"),Rod->IsNextLevelUnlocked() && !Book->HasUnsavedChanges());
+                Saves.Reload();
+                Tap(EKeys::P);
+                break;
+            case 8:
+                Test.TestTrue(TEXT("Unlock survives reload"),Book->Count()==LakeFish::Count && Rod->IsNextLevelUnlocked());
+                Photo(TEXT("AlmanacComplete"));
+                break;
+            case 9:
+                Key(EKeys::Right);
+                Key(EKeys::Enter);
+                Test.TestTrue(TEXT("Keyboard activates selection"),Rod->IsPreviewing() && Playing(Fish,TEXT("Idle")));
+                Rod->Stow();
+                Pack->Close();
+                return true;
+            }
+            return false;
+        }
+    };
+
     class FPreviewFish final : public IAutomationLatentCommand
     {
         FAutomationTestBase& Test;
         TWeakObjectPtr<ALakeWalker> Pawn;
-        int32 Index = -1;
+        FTestAlmanac Saves;
+        int32 Index = -2;
         float Next = 0;
         int32 InitialCount = 0;
         int32 InitialBait = 0;
         bool PhotoPending = false;
     public:
-        FPreviewFish(FAutomationTestBase& InTest, ALakeWalker* P) : Test(InTest),Pawn(P) {}
+        FPreviewFish(FAutomationTestBase& InTest, ALakeWalker* P) : Test(InTest),Pawn(P),Saves(P) {}
 
         virtual bool Update() override
         {
@@ -58,12 +210,14 @@ namespace
             const TCHAR* Names[] = {TEXT("Idle"),TEXT("Swim"),TEXT("Bite"),TEXT("Struggle"),TEXT("Caught"),TEXT("Flop")};
             constexpr int32 Slots = UE_ARRAY_COUNT(Names)+1;
             constexpr int32 End = LakeFish::Count*Slots;
-            if (Index<0)
+            if (Index==-2)
             {
                 InitialCount = Pawn->Backpack->Storage.Catch().Num();
                 InitialBait = Pawn->Backpack->Storage.BaitCount();
+                for (int32 I=0; I<LakeFish::Count; ++I) Pawn->Fishing->Almanac->RecordCatch(I);
                 Tap(EKeys::P);
             }
+            else if (Index==-1) Pawn->Fishing->PreviewFish(0);
             else if (Index<End)
             {
                 const auto& Entry = LakeFish::Species[Index/Slots];
@@ -109,6 +263,8 @@ namespace
             else
             {
                 Test.TestFalse(TEXT("Preview closes"),Pawn->Fishing->IsPreviewing() || Fish->IsVisible());
+                Test.TestTrue(TEXT("Back to almanac"),Pawn->Backpack->IsAlmanacOpen());
+                Pawn->Backpack->Close();
                 Test.TestTrue(TEXT("Normal size restored"),Fish->GetComponentScale().Equals(FVector::OneVector));
                 Test.TestEqual(TEXT("Preview never awards a fish"),Pawn->Backpack->Storage.Catch().Num(),InitialCount);
                 Test.TestEqual(TEXT("Preview is free"),Pawn->Backpack->Storage.BaitCount(),InitialBait);
@@ -124,6 +280,7 @@ namespace
     {
         FAutomationTestBase& Test;
         TWeakObjectPtr<ALakeWalker> Pawn;
+        FTestAlmanac Saves;
         TWeakObjectPtr<AFishingHole> Bore;
         FVector Start, SwingPosition;
         FRotator Facing;
@@ -152,7 +309,7 @@ namespace
         }
 
     public:
-        FTryRod(FAutomationTestBase& InTest, ALakeWalker* P) : Test(InTest),Pawn(P) {}
+        FTryRod(FAutomationTestBase& InTest, ALakeWalker* P) : Test(InTest),Pawn(P),Saves(P) {}
 
         virtual bool Update() override
         {
@@ -162,7 +319,8 @@ namespace
             Next = Time+.43f;
             auto* PC = CastChecked<APlayerController>(Pawn->GetController());
             auto* Rod = Pawn->Fishing;
-            const int32 Jars = Pawn->Backpack->Storage.BaitCount();
+            auto& Box = Pawn->Backpack->Storage;
+            const int32 BaitLeft = Box.BaitCount();
             auto* CatchMesh = FindObjectFast<USkeletalMeshComponent>(Pawn.Get(),TEXT("CatchFish"));
             auto Restore = [&]() {
                 Rod->TestRolls.Reset();
@@ -225,7 +383,7 @@ namespace
                 PC->SetControlRotation(FRotator(-58,0,0));
                 break;
             case 9:
-                Test.TestEqual(TEXT("Invalid casts cost nothing"),Jars,10);
+                Test.TestEqual(TEXT("Invalid casts cost nothing"),BaitLeft,10);
                 Photo(TEXT("RodTarget"));
                 SwingPosition = Rod->HookPosition();
                 break;
@@ -247,8 +405,10 @@ namespace
                 Next = Time+1.f;
                 break;
             case 13:
+                Rod->ToggleAlmanac();
+                Test.TestFalse(TEXT("Line out blocks the almanac"),Pawn->Backpack->IsAlmanacOpen());
                 Test.TestTrue(TEXT("No waiting countdown"),Rod->Prompt().IsEmpty());
-                Test.TestEqual(TEXT("First submerged cast"),Jars,9);
+                Test.TestEqual(TEXT("First submerged cast"),BaitLeft,9);
                 Test.TestTrue(TEXT("Fishing state"), Rod->IsFishing());
                 Test.TestTrue(TEXT("Bait submerged at hole centre"),
                     FVector::Dist(Rod->HookPosition(),Bore->WaterPoint()-FVector(0,0,20))<1.f);
@@ -270,7 +430,7 @@ namespace
             case 17:
                 Test.TestTrue(TEXT("One roll after withdrawal, none after cancelled swing"),
                     Rod->TestRolls.Num()==1 && !Bore->IsDepleted());
-                Test.TestEqual(TEXT("Withdrawal costs one, cancelled swing costs nothing"),Jars,9);
+                Test.TestEqual(TEXT("Withdrawal costs one, cancelled swing costs nothing"),BaitLeft,9);
                 Test.TestFalse(TEXT("Turning away retrieves line"),Rod->HasLineOut());
                 Tap(EKeys::F);
                 break;
@@ -286,14 +446,37 @@ namespace
                 Test.TestTrue(TEXT("Opening backpack stows rod"),Pawn->Backpack->IsOpen() && !Rod->IsEquipped());
                 Pawn->Backpack->Close();
                 PC->SetControlRotation(FRotator(-58,0,0));
+                // Prepare six worms, one shrimp and two anchovies for the remaining casts.
+                Box.StoreFish(TEXT("Angler"));
+                Box.SellAll();
+                for (int32 I=0; I<3; ++I) Box.UseBait();
+                Test.TestTrue(TEXT("Buy premium bait"),Box.BuyJars(1,EBait::Anchovies) && Box.EquipBait(EBait::Anchovies));
+                for (int32 I=0; I<8; ++I) Box.UseBait();
+                Test.TestTrue(TEXT("Buy shrimp"),Box.BuyJars(1,EBait::Shrimp) && Box.EquipBait(EBait::Shrimp));
+                for (int32 I=0; I<9; ++I) Box.UseBait();
                 Tap(EKeys::F);
+                Step = 57;
+                break;
+            case 57:
+                Tap(EKeys::Q);
+                Step = 21;
                 break;
             case 21:
                 if (FullContainer)
                 {
                     Rod->Stow();
                     Pawn->Backpack->RodLevel = 2;
+                    Test.TestTrue(TEXT("Last anchovy available"),Box.EquipBait(EBait::Anchovies));
                     Rod->Toggle();
+                }
+                else
+                {
+                    Test.TestTrue(TEXT("Q equips anchovies"),Box.EquippedBait()==EBait::Anchovies && BaitLeft==2);
+                    TInlineComponentArray<UStaticMeshComponent*> Parts(Pawn.Get());
+                    Test.TestTrue(TEXT("Bait changes the visible hook"),Parts.ContainsByPredicate([](UStaticMeshComponent* Part) {
+                        return Part->IsVisible() && GetNameSafe(Part->GetStaticMesh())==TEXT("AnchovyHook");
+                    }));
+                    Photo(TEXT("AnchovyRod"));
                 }
                 // First check for the catch, final check for the full-box release.
                 Rod->TestRolls = FullContainer ? TArray<int32>{99,99,99,0,99,11} : TArray<int32>{0,99,12};
@@ -302,10 +485,12 @@ namespace
                 break;
             case 22:
             {
-                Test.TestEqual(TEXT("One jar starts the encounter"),Jars,FullContainer ? 0 : 8);
+                Test.TestEqual(TEXT("Only one anchovy spent"),BaitLeft,FullContainer ? 0 : 1);
                 const auto* Fight = Rod->Encounter();
                 if (!Test.TestNotNull(TEXT("Waiting for a bite"),Fight)) { Restore(); break; }
-                Test.TestTrue(TEXT("Last jar does not interrupt fishing"),Rod->Prompt().IsEmpty());
+                Rod->ChangeBait();
+                Test.TestTrue(TEXT("Cast locks the bait even after using the last piece"),
+                    Box.EquippedBait()==EBait::Anchovies && Fight->Bait==EBait::Anchovies && Rod->Prompt().IsEmpty());
                 Test.TestTrue(TEXT("Empty water before first check"),Fight->Checks==0 &&
                     Fight->SpeciesIndex==INDEX_NONE && !CatchMesh->IsVisible());
                 if (!FullContainer) Photo(TEXT("FishWaiting"));
@@ -362,6 +547,7 @@ namespace
                     { Restore(); break; }
                 Test.TestTrue(TEXT("No early credit"),Pawn->Backpack->Storage.Catch().Num()==
                     (FullContainer ? int32(FPackStorage::FishCapacity) : InitialPack.Catch().Num()));
+                Test.TestEqual(TEXT("No almanac credit before landing"),Rod->Almanac->Count(),0);
                 if (FullContainer) PC->InputKey(EKeys::LeftMouseButton,IE_Released,0,false);
                 PC->InputAxis(EKeys::MouseX,180.f,.016f,1,false);
                 PC->InputAxis(EKeys::MouseY,28.f,.016f,1,false);
@@ -394,10 +580,12 @@ namespace
                 break;
             case 27:
             {
-                Test.TestEqual(TEXT("Reeling costs no extra jars"),Jars,FullContainer ? 0 : 8);
+                Test.TestEqual(TEXT("Reeling costs no extra bait"),BaitLeft,FullContainer ? 0 : 1);
                 const auto& Fish = Pawn->Backpack->Storage.Catch();
                 Test.TestEqual(TEXT("Same fish from cast to landing"),SpeciesId(CatchMesh),HookSpecies);
                 Test.TestTrue(TEXT("Result names catch"),Rod->Prompt().Contains(TEXT("caught an anglerfish")));
+                Test.TestTrue(TEXT("Landing earns an entry even on release"),Rod->Almanac->Count()==1 &&
+                    Rod->Almanac->HasCaught(LakeFish::Count-1) && Rod->Prompt().Contains(TEXT("New in your almanac")));
                 Test.TestTrue(TEXT("One depletion draw at landing"),Rod->TestRolls.Num()==0 && Bore->IsDepleted()==FullContainer);
                 if (FullContainer)
                 {
@@ -430,6 +618,9 @@ namespace
                 Test.TestFalse(TEXT("Stored fish hidden"),CatchMesh && CatchMesh->IsVisible());
                 Test.TestFalse(TEXT("Ready for another cast"),Rod->HasLineOut());
                 Test.TestEqual(TEXT("Only one fish awarded"),Pawn->Backpack->Storage.Catch().Num(),InitialPack.Catch().Num()+1);
+                Rod->ChangeBait();
+                Test.TestTrue(TEXT("Wrap to worms, other stacks intact"),Box.EquippedBait()==EBait::Worms &&
+                    Box.BaitCount()==6 && Box.BaitCount(EBait::Shrimp)==1);
                 Rod->TestRolls = {0,0,12};
                 Tap(EKeys::LeftMouseButton);
                 Next = Time+2.25f;
@@ -459,7 +650,8 @@ namespace
                 else Test.AddError(TEXT("Lost fish before reaching zero"));
                 break;
             case 33:
-                Test.TestEqual(TEXT("Escaped fish uses one jar"),Jars,7);
+                Test.TestEqual(TEXT("Escape earns no new entry"),Rod->Almanac->Count(),1);
+                Test.TestEqual(TEXT("Escaped fish uses one worm"),BaitLeft,5);
                 Test.TestFalse(TEXT("Escaped fish hidden"),CatchMesh && CatchMesh->IsVisible());
                 Test.TestTrue(TEXT("Leaving button released loses fish"),Rod->Prompt().Contains(TEXT("wiggled free")) &&
                     Rod->TestRolls.Num()==0 && !Bore->IsDepleted());
@@ -475,7 +667,7 @@ namespace
             case 35:
                 Test.TestFalse(TEXT("Release ends"),Rod->HasLineOut() || (CatchMesh && CatchMesh->IsVisible()));
                 Tap(EKeys::LeftMouseButton);
-                Test.TestTrue(TEXT("Eleventh cast blocked with restock hint"),Jars==0 && !Rod->HasLineOut() &&
+                Test.TestTrue(TEXT("Eleventh cast blocked with restock hint"),BaitLeft==0 && !Rod->HasLineOut() &&
                     Rod->Prompt().Contains(TEXT("Out of bait")) && Rod->Prompt().Contains(TEXT("red hut")));
                 Photo(TEXT("NoBait"));
                 break;
@@ -485,7 +677,7 @@ namespace
                 Tap(EKeys::LeftMouseButton);
                 break;
             case 37:
-                Test.TestTrue(TEXT("Re-equipping cannot refill bait"),Jars==0 && Rod->IsEquipped() && !Rod->HasLineOut());
+                Test.TestTrue(TEXT("Re-equipping cannot refill bait"),BaitLeft==0 && Rod->IsEquipped() && !Rod->HasLineOut());
                 Test.TestTrue(TEXT("Restock"),Pawn->Backpack->Storage.BuyJars(2));
                 Tap(EKeys::LeftMouseButton);
                 Step = 45;
@@ -493,15 +685,28 @@ namespace
             case 38:
                 // Test four misses, a catfish escape and four early withdrawals.
                 if (SpareCasts==0) Rod->TestRolls = {99,99,99,99,12};
-                else if (SpareCasts==1) Rod->TestRolls = {0,94,12};
-                else Rod->TestRolls = {12};
+                else if (SpareCasts==1)
+                {
+                    Rod->ChangeBait();
+                    Test.TestTrue(TEXT("Skip unowned types to shrimp"),Box.EquippedBait()==EBait::Shrimp);
+                    Rod->TestRolls = {0,94,12};
+                }
+                else
+                {
+                    if (SpareCasts==2)
+                    {
+                        Rod->ChangeBait();
+                        Rod->ChangeBait();
+                    }
+                    Rod->TestRolls = {12};
+                }
                 Tap(EKeys::LeftMouseButton);
                 Next = Time+2.25f;
                 break;
             case 39:
                 ++SpareCasts;
                 if (!Test.TestTrue(TEXT("Repeat cast submerged"),Rod->IsFishing())) { Restore(); break; }
-                Test.TestEqual(TEXT("Repeat cast cost"),Jars,7-SpareCasts);
+                Test.TestEqual(TEXT("Repeat cast cost"),BaitLeft,SpareCasts==1 ? 4 : SpareCasts==2 ? 0 : 6-SpareCasts);
                 if (SpareCasts==1)
                 {
                     Next = Rod->Encounter()->StartedAt+17;
@@ -517,6 +722,13 @@ namespace
                 Next = Time+1.35f;
                 if (SpareCasts==6)
                 {
+                    Pawn->Backpack->Storage.SellAll();
+                    Saves.Reload();
+                    Test.TestTrue(TEXT("Sale and reload keep a catch"),Rod->Almanac->Count()==1 &&
+                        Rod->Almanac->HasCaught(LakeFish::Count-1));
+                    // Give the full-box release a fresh checklist to prove that it counts.
+                    UGameplayStatics::DeleteGameInSlot(Saves.Slot,0);
+                    Saves.Reload();
                     for (int32 I=Pawn->Backpack->Storage.Catch().Num(); I<FPackStorage::FishCapacity; ++I)
                         Pawn->Backpack->Storage.StoreFish(TEXT("Perch"));
                     FullContainer = true;
@@ -531,7 +743,7 @@ namespace
                 break;
             case 41:
                 Test.TestTrue(TEXT("Four misses end the attempt"),!Rod->IsFishing() && Rod->TestRolls.Num()==0 &&
-                    Rod->Prompt().Contains(TEXT("Sneaky fish")) && Jars==6 && !CatchMesh->IsVisible());
+                    Rod->Prompt().Contains(TEXT("Sneaky fish")) && BaitLeft==4 && !CatchMesh->IsVisible());
                 Photo(TEXT("NoFish"));
                 Next = Time+1.2f;
                 Step = 38;
@@ -549,17 +761,19 @@ namespace
                 Next = Time+1.6f;
                 break;
             case 44:
-                Test.TestTrue(TEXT("Heavy fish escapes without a catch"),!Rod->IsFishing() && Jars==5 &&
+                Test.TestTrue(TEXT("Heavy fish escapes without a catch"),!Rod->IsFishing() && BaitLeft==0 &&
                     Pawn->Backpack->Storage.Catch().Num()==InitialPack.Catch().Num()+1 &&
                     Rod->Prompt().Contains(TEXT("Catfish got away")) && Rod->Prompt().Contains(TEXT("level 2")) &&
                     !Bore->IsDepleted() && Rod->TestRolls.Num()==0);
                 Photo(TEXT("HeavyEscape"));
+                Test.TestTrue(TEXT("No silent fallback to other bait"),Rod->Prompt().Contains(TEXT("Press Q")) &&
+                    Box.BaitCount(EBait::Worms)==4 && Box.BaitCount(EBait::Anchovies)==1);
                 Next = Time+1.2f;
                 Step = 38;
                 break;
             case 45:
                 Test.TestTrue(TEXT("Depleted hole stays closed without charging bait"),
-                    !Rod->HasLineOut() && Jars==2 && Rod->Prompt().Contains(TEXT("moved on")));
+                    !Rod->HasLineOut() && BaitLeft==20 && Rod->Prompt().Contains(TEXT("moved on")));
                 Photo(TEXT("EmptyHole"));
                 break;
             case 46:
@@ -587,7 +801,7 @@ namespace
                 Next = Time+2.7f;
                 break;
             case 50:
-                Test.TestTrue(TEXT("Fishing resumes at the new hole"),Rod->IsFishing() && Jars==1);
+                Test.TestTrue(TEXT("Fishing resumes at the new hole"),Rod->IsFishing() && BaitLeft==19);
                 Tap(EKeys::F);
                 break;
             case 51:
@@ -603,6 +817,19 @@ namespace
             return false;
         }
     };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFishAlmanacTest,"IceFishing.Fishing.Almanac",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FFishAlmanacTest::RunTest(const FString& Parameters)
+{
+    auto* Client = GEngine->GameViewport;
+    auto* PC = Client && Client->GetWorld() ? Client->GetWorld()->GetFirstPlayerController() : nullptr;
+    auto* Player = PC ? Cast<ALakeWalker>(PC->GetPawn()) : nullptr;
+    if (!TestNotNull(TEXT("Local walker"),Player)) return false;
+    ADD_LATENT_AUTOMATION_COMMAND(FAlmanacVisit(*this, Player));
+    return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFishPreviewTest,"IceFishing.Fishing.FishPreview",
@@ -636,7 +863,7 @@ bool FFishingWeatherTest::RunTest(const FString& Parameters)
             Fight.Step(5,Input::Tick,[&]() { ++Draws; return Roll; }, Level * .25f);
             if (Fight.SpeciesIndex == INDEX_NONE) continue;
             ++Hits;
-            TestEqual(TEXT("Weather leaves the species draw unchanged"), Fight.SpeciesIndex, LakeFish::Draw(Roll));
+            TestEqual(TEXT("Weather leaves the species draw unchanged"), Fight.SpeciesIndex, LakeFish::Draw(Roll,EBait::Worms));
         }
         TestEqual(TEXT("Successful checks per hundred"), Hits, Expected[Level]);
         TestEqual(TEXT("Only hits spend a species roll"), Draws, 100 + Hits);
@@ -650,9 +877,45 @@ bool FFishingWeatherTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("First check misses at the threshold"), Fight.SpeciesIndex, INDEX_NONE);
     Fight.Step(10,Input::Tick,Roll,.40f);
     TestTrue(TEXT("Next check uses increasing snow on the same cast"),
-        Fight.Checks == 2 && Fight.SpeciesIndex == LakeFish::Draw(45));
+        Fight.Checks == 2 && Fight.SpeciesIndex == LakeFish::Draw(45,EBait::Worms));
     Fight.Step(15,Input::Tick,Roll,0.f);
     TestTrue(TEXT("Clearing skies keep the bite"), Fight.Phase == FFishingFight::EPhase::Biting && Fight.Checks == 2);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFishingBaitTest,"IceFishing.Fishing.Bait",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FFishingBaitTest::RunTest(const FString& Parameters)
+{
+    // Columns follow the almanac. Verify all 500 outcomes through the bite logic.
+    constexpr int32 Expected[LakeBait::Count][LakeFish::Count] = {
+        {39,33,28, 0, 0, 0, 0, 0, 0, 0},
+        { 0, 0,61,39, 0, 0, 0, 0, 0, 0},
+        {54, 0, 0, 0,23,23, 0, 0, 0, 0},
+        {75, 0, 0, 0, 0, 0,13,12, 0, 0},
+        { 0, 0, 0, 0,84, 0, 0, 0, 8, 8}
+    };
+    for (int32 B=0; B<LakeBait::Count; ++B)
+    {
+        int32 Frequency[LakeFish::Count] = {};
+        for (int32 Roll=0; Roll<100; ++Roll)
+        {
+            FFishingFight Fight;
+            Fight.Begin(0,1,EBait(B));
+            int32 Rolls = 0;
+            Fight.Step(5,FFishingFight::EInput::Tick,[&]() { return Rolls++==0 ? 0 : Roll; });
+            if (!TestTrue(TEXT("Draw is valid"),Rolls==2 && Fight.SpeciesIndex>=0 && Fight.SpeciesIndex<LakeFish::Count))
+                return false;
+            ++Frequency[Fight.SpeciesIndex];
+        }
+        for (int32 I=0; I<LakeFish::Count; ++I)
+        {
+            const auto& Entry = LakeFish::Species[I];
+            TestEqual(FString::Printf(TEXT("%s with %s"),Entry.Label,LakeBait::Types[B].Label),Frequency[I],Expected[B][I]);
+            TestEqual(TEXT("Guide matches draw"),Entry.Takes(EBait(B)),Frequency[I]>0);
+        }
+    }
     return true;
 }
 
@@ -661,12 +924,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFightTimingTest,"IceFishing.Fishing.Timing",
 
 bool FFightTimingTest::RunTest(const FString& Parameters)
 {
-    int32 Frequency[LakeFish::Count] = {};
-    for (int32 Roll=0; Roll<100; ++Roll) ++Frequency[LakeFish::Draw(Roll)];
-    for (int32 I=0; I<LakeFish::Count; ++I)
-    {
-        TestTrue(LakeFish::Species[I].Label,Frequency[I]>0 && Frequency[I]==LakeFish::Species[I].Weight);
-    }
     using Result = FFishingFight::EResult;
     using Phase = FFishingFight::EPhase;
     using Input = FFishingFight::EInput;
@@ -695,13 +952,13 @@ bool FFightTimingTest::RunTest(const FString& Parameters)
     Fight.Step(21.5f,Input::Tick,LastChance);
     TestTrue(TEXT("Final fish can bite after search ends"),Fight.Phase==Phase::Biting && Rolls==5);
 
-    auto StartBite = [&](int32 Level, int32 SpeciesRoll=0)
+    auto StartBite = [&](int32 Level, int32 SpeciesRoll=0, EBait Bait=EBait::Worms)
     {
-        Fight.Begin(0,Level);
+        Fight.Begin(0,Level,Bait);
         int32 Draws = 0;
         Fight.Step(5,Input::Tick,[&]() { return ++Draws==1 ? 0 : SpeciesRoll; });
         TestTrue(TEXT("Successful roll draws one species"),Draws==2 && Fight.Checks==1 &&
-            Fight.SpeciesIndex==LakeFish::Draw(SpeciesRoll));
+            Fight.SpeciesIndex==LakeFish::Draw(SpeciesRoll,Bait));
     };
     StartBite(1);
     constexpr float Sweep = FFishingFight::SweepSeconds;
@@ -760,12 +1017,17 @@ bool FFightTimingTest::RunTest(const FString& Parameters)
     Fight.Step(T+4.32f,Input::Release,Hit);
     TestTrue(TEXT("Press cannot rescue zero"),Fight.Step(T+18.33f,Input::Press,Hit)==Result::TooSlow && Fight.Progress==0);
 
-    int32 SpeciesRoll = 0;
-    for (const auto& Entry : LakeFish::Species)
+    for (int32 I=0; I<LakeFish::Count; ++I)
     {
+        const auto& Entry = LakeFish::Species[I];
+        int32 B=0, SpeciesRoll=0;
+        while (B<LakeBait::Count && !Entry.Takes(EBait(B))) ++B;
+        if (!TestTrue(TEXT("Every fish has a bait"),B<LakeBait::Count)) return false;
+        while (SpeciesRoll<100 && LakeFish::Draw(SpeciesRoll,EBait(B))!=I) ++SpeciesRoll;
+        if (!TestTrue(TEXT("Every species reachable"),SpeciesRoll<100)) return false;
         for (int32 Level : {1,2})
         {
-            StartBite(Level,SpeciesRoll);
+            StartBite(Level,SpeciesRoll,EBait(B));
             Fight.Step(T,Input::Press,Hit);
             if (Level<Entry.MinRodLevel)
             {
@@ -795,7 +1057,6 @@ bool FFightTimingTest::RunTest(const FString& Parameters)
             TestTrue(TEXT("Small movement is not enough"),Fight.Pull(Full+.3f,2)==Result::Continue);
             TestTrue(TEXT("Complete swipe before deadline"),Fight.Pull(Full+2.99f,3.1f)==Result::Caught);
         }
-        SpeciesRoll += Entry.Weight;
     }
     return true;
 }

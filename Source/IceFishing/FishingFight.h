@@ -39,6 +39,7 @@ struct FFishingFight
     int32 Checks = 0;
     int32 SpeciesIndex = INDEX_NONE;
     int32 RodLevel = 1;
+    EBait Bait = EBait::Worms;
     float BiteAt = 0;
     float HookedAt = 0;
     int32 Progress = 0;
@@ -61,11 +62,12 @@ struct FFishingFight
         return PullProgress >= 1.f ? EResult::Caught : EResult::Continue;
     }
 
-    void Begin(float Now, int32 Level)
+    void Begin(float Now, int32 Level, EBait CastBait = EBait::Worms)
     {
         *this = FFishingFight();
         StartedAt = Now;
         RodLevel = Level;
+        Bait = CastBait;
     }
 
     float CheckAt(int32 Number) const { return StartedAt + Number * CheckInterval; }
@@ -93,7 +95,7 @@ struct FFishingFight
             {
                 ++Checks;
                 if (RollPercent() >= FishChance(WeatherIntensity)) continue;
-                SpeciesIndex = LakeFish::Draw(RollPercent());
+                SpeciesIndex = LakeFish::Draw(RollPercent(),Bait);
                 BiteAt = CheckAt(Checks) + ApproachSeconds;
                 Phase = EPhase::Approaching;
                 break;

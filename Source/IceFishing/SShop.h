@@ -27,6 +27,7 @@ private:
     FVector2D Pointer = FVector2D(-1,-1);
     int32 Pressed = INDEX_NONE;
     int32 Quantity = 1;
+    EBait SelectedBait = EBait::Worms;
     FString Message;
     bool Warning = false;
     FReply Close();

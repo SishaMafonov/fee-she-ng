@@ -1,5 +1,6 @@
 """First-person ice tackle. Dimensions in cm, X runs from grip to tip."""
 from math import sin, cos, pi, tau
+from copy import deepcopy
 import numpy as np
 
 
@@ -218,11 +219,54 @@ def build(Mesh, upgraded=False):
     tube(hook,[.17]*(len(hook)-2)+[.12,.025],steel,10)
     tube([3.06*X-2.62*Z,2.72*X-3.45*Z],[.079,.012],steel,8)
     disc(o,Z,-2.62,1.81,.69,gold)
+    bare_hook = deepcopy(m)
     # Curled bait threaded on the shank.
     tube([(0,0,-1.7),(-.9,0,-2.42),(-1.32,-.21,-3.8),(-.56,-.39,-4.9),
           (.9,-.35,-5.7),(1.32,-.41,-6.79),(.47,-.5,-7.7),(-.43,-.5,-7.26)],
          [.3,.64,.65,.6,.54,.49,.33,.16],(238,41,20),14)
     m.save("BaitedHook")
+
+    # Alternate tackle uses exactly the same line attachment and hook point.
+    m = deepcopy(bare_hook)
+    for dx,dz in [(0,-3.35),(.21,-4.72),(1.54,-5.64)]:
+        p = dx*X-.25*Y+dz*Z
+        lathe(p,Z,[(-.74,.44),(-.38,.85),(.36,.92),(.72,.58)],(250,134,5),16)
+        disc(p,Z,.6,.18,.61,(255,207,36),16)
+    m.save("CornHook")
+
+    m = deepcopy(bare_hook)
+    tube([(0,-.3,-2.55),(-1.36,-.3,-3.1),(-1.78,-.32,-4.6),(-1.29,-.31,-6.1),
+          (.18,-.34,-7.03),(1.57,-.3,-6.8)],[.42,.96,1,.75,.49,.21],(255,60,37),16)
+    for dx,dz,r in [(-1.44,-3.48,.93),(-1.71,-4.78,.98),(-1.22,-6.05,.74)]:
+        torus(dx*X-.31*Y+dz*Z,Z,r,.095,(255,172,111))
+    for sign in (-1,1):
+        tube([(1.47,-.3,-6.8),(2.14,-.3,-6.64+sign*.45)],[.36,.19],(248,37,34),10)
+        tube([(-.46,-.3,-2.8),(.2,-.25,-2.21),(1.5,-.4,-2.4+sign*.48)],.06,(251,136,68),8)
+        disc(-.84*X-3.1*Z,Y,sign*.91-.11,.22,.21,rubber,12)
+    m.save("ShrimpHook")
+
+    for name,back,w,length in [("MinnowHook",(21,144,122),1.02,6.6),
+                                ("AnchovyHook",(24,55,142),.79,8.5)]:
+        m = deepcopy(bare_hook)
+        p = np.array([-.31,-.23,-2.47])
+        axis = unit(-Z-.18*X)
+        side = unit(X-.18*Z)
+        rings = []
+        for t,r in [(0,.12),(.09,.63),(.26,1),(.48,.91),(.72,.53),(.84,.24)]:
+            ring = []
+            for i in range(20):
+                a = tau*i/20
+                c = back if cos(a)<-.14 else (90,165,175) if cos(a)<.26 else (201,219,207)
+                ring.append(v(p+t*length*axis+w*r*(side*cos(a)-.7*Y*sin(a)),c))
+            rings.append(ring)
+        skin(rings)
+        for sign in (-1,1):
+            tube([p+length*.81*axis,p+length*.93*axis+sign*.56*side,
+                  p+length*axis+sign*1.03*side],[.22,.34,.06],back,10)
+            eye = p+axis*(length*.14)
+            disc(eye,Y,sign*.57*w-.09,.18,.3,cream,16)
+            disc(eye,Y,sign*.69*w-.08,.16,.18,rubber,14)
+        m.save(name)
 
     # Yellow perch hanging from the lip. The nose is the pivot, dorsal side +Y.
     m = Mesh()

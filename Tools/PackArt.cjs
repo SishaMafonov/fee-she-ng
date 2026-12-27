@@ -60,6 +60,28 @@ const lid=line("M19 97 V56 Q19 47 28 44 M38 42 h9 M101 89 v19","#d9fff6",4)
 art("Bait",120,140,glass+worms+lid,3);
 art("BaitEmpty",120,140,glass+line("M33 95 l31 -31 M46 100 l27 -27","#87b8c2",5)+lid,3);
 
+// Each lid and silhouette should still be distinguishable in a 36 px slot.
+const jar=(name,body,cap,light,ribs)=>art(name+"Bait",120,140,glass+body+
+  lid.replace("url(#case)",cap).replace("#ffda80",light).replaceAll("#a44425",ribs),3);
+const kernel=poly("M-12 -6 Q-9 -12 7 -10 Q14 -9 11 2 L7 10 Q0 14 -8 9Z","#ffbd22","#713c12",3)
+  +line("M-7 -4 Q-4 -7 5 -6","#fff39a",4)+line("M-5 7 L3 8","#e8810a",3);
+jar("Corn",loop(3,j=>loop(3,i=>group(`translate(${35+i*24} ${64+j*22}) rotate(${(i+2*j)%3*25-25})`,kernel))),
+  "#ffbd22","#ffef93","#c97a0c");
+const minnow=poly("M-20 1 L-32 -9 L-30 1 L-32 10 L-20 4 Q10 19 31 1 Q17 -15 -10 -6Z",
+  "#83e3d3",ink,3)+poly("M-18 2 Q12 6 29 1 Q11 15 -18 2",cream)
+  +line("M-15 0 Q1 -6 11 -4","#268890",3)+rect(16,-4,6,6,3,ink);
+jar("Minnow",loop(3,j=>group(`translate(60 ${64+j*22}) scale(${j===1?-1:1} 1) rotate(-8)`,minnow)),
+  "#29bfa9","#96fff0","#116c79");
+const shrimp=poly("M34 66 Q70 35 91 70 Q108 111 53 114 L38 119 L44 106 L37 95 L55 101 Q80 100 76 81 Q71 70 52 83Z",
+  "#ff8977","#642339",4)+line("M60 54 L63 78 M80 59 L72 76 M92 75 L77 81 M92 94 L76 90 M76 108 L69 97","#ffe4ba",4)
+  +rect(45,63,8,8,4,ink)+line("M35 65 Q19 71 30 88 M52 83 L48 90 M61 80 L58 89 M70 82 L66 91","#ffb298",3);
+jar("Shrimp",shrimp,"#fa7190","#ffd0bf","#9b304b");
+const anchovy=poly("M-25 0 L-33 -9 L-32 0 L-33 10 L-23 4 Q6 13 34 0 Q15 -14 -25 0Z",
+  "#5591dd",ink,3)+poly("M-22 2 L31 0 Q9 10 -22 2",cream)
+  +line("M-17 0 Q1 -4 13 -4","#a8e7ff",3)+rect(19,-4,5,5,2.5,ink);
+jar("Anchovy",loop(3,i=>group(`translate(${38+i*22} 85) rotate(-78)`,anchovy)),
+  "#9387fa","#e0ceff","#403b98");
+
 const reel=rect(16,401,13,35,3,slate,ink,2)+line("M21 410 L32 423 L32 442",ice,5)
   +rect(18,421,31,34,14,ink)+rect(20,423,27,29,13,"url(#gold)",ink,2)
   +rect(25,428,17,18,8,slate,cream,1.5)+rect(30,433,7,8,3,orange)

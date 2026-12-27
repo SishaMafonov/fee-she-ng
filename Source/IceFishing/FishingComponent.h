@@ -20,10 +20,18 @@ class ICEFISHING_API UFishingComponent : public UActorComponent
 public:
     UFishingComponent();
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
     void Toggle();
-    void TogglePreview();
+    void ChangeBait();
+    UPROPERTY(Transient)
+    class UFishAlmanac* Almanac;
+    UFUNCTION(BlueprintPure, Category="Fishing")
+    bool IsNextLevelUnlocked() const;
+    void ToggleAlmanac();
+    void PreviewFish(int32 Index);
+    int32 SelectedFish() const { return SpeciesIndex; }
     void PreviousFish();
     void NextFish();
     bool IsPreviewing() const { return Preview; }
@@ -89,6 +97,7 @@ private:
     USkeletalMeshComponent* Fish;
     int32 SpeciesIndex = 0;
     void SelectSpecies(int32 Index);
+    void CyclePreview(int32 Direction);
     EMotion Motion = EMotion::Count;
     bool Preview = false;
     float MotionStart = 0;

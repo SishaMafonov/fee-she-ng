@@ -48,7 +48,7 @@ void SBackpack::Construct(const FArguments& Args)
     for (FName Key : {FName("Panel"), FName("Cooler"), FName("Rod"), FName("RodDetail"),
                       FName("Rod2"), FName("RodDetail2"),
                       FName("Drill"), FName("DrillDetail"), FName("Tile"), FName("Outline"),
-                      FName("Bait"), FName("BaitEmpty"), FName("Firework")})
+                      FName("BaitEmpty"), FName("Firework")})
     {
         FSlateBrush& Brush = Brushes.Add(Key);
         Brush.SetResourceObject(Pack->Art(Key));
@@ -59,6 +59,12 @@ void SBackpack::Construct(const FArguments& Args)
             Brush.ImageSize = FVector2D(56,56);
             Brush.Margin = FMargin(.18f);
         }
+    }
+    for (const auto& Type : LakeBait::Types)
+    {
+        auto& Brush = Brushes.Add(Type.Icon);
+        Brush.SetResourceObject(Pack->Art(Type.Icon));
+        Brush.DrawAs = ESlateBrushDrawType::Image;
     }
 }
 
@@ -103,8 +109,9 @@ FReply SBackpack::OnMouseButtonDown(const FGeometry& G, const FPointerEvent& E)
     const auto Hit = Storage.At(GridCell(Pointer));
     if (Hit == EPackItem::None) return FReply::Handled();
     Selected = Hit;
+    SelectedStack = Hit == EPackItem::Bait ? Storage.BaitIndexAt(GridCell(Pointer)) : 0;
     Press = Pointer;
-    GrabCell = GridCell(Pointer) - Storage.Bounds(Hit).Min;
+    GrabCell = GridCell(Pointer) - Storage.Bounds(Hit, SelectedStack).Min;
     Held = true;
     return FReply::Handled().CaptureMouse(SharedThis(this));
 }
@@ -120,7 +127,10 @@ FReply SBackpack::OnMouseButtonUp(const FGeometry& G, const FPointerEvent& E)
 {
     if (E.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Handled();
     Pointer = FPackLayout(G).Point(G,E);
-    if (Dragging && Pack.IsValid()) Pack->Storage.Move(Selected, Destination());
+    if (Dragging && Pack.IsValid()) Pack->Storage.Move(Selected, Destination(), SelectedStack);
+    if (Held && !Dragging && Pack.IsValid() && Selected==EPackItem::Bait &&
+        Pack->Storage.BaitIndexAt(GridCell(Pointer))==SelectedStack)
+        Pack->Storage.EquipBait(Pack->Storage.BaitStacks()[SelectedStack].Type);
     Held = Dragging = false;
     return FReply::Handled().ReleaseMouseCapture();
 }
@@ -166,10 +176,10 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
     Label(TEXT("STORAGE"), 48,105,12,Muted);
     Label(FString::Printf(TEXT("%d / 100"), Storage.UsedCells()), 517,103,13,White);
     Label(TEXT("ITEM DETAILS"), 616,105,12,Muted);
-    const FName JarArt = Storage.BaitCount() ? TEXT("Bait") : TEXT("BaitEmpty");
-    const auto DrawItem = [&](EPackItem Item, FIntPoint Pos, FLinearColor Border, float Opacity)
+    const auto& Stacks = Storage.BaitStacks();
+    const auto DrawItem = [&](EPackItem Item, int32 Index, FIntPoint Pos, FLinearColor Border, float Opacity)
     {
-        const auto Size = Storage.Bounds(Item).Size();
+        const auto Size = Storage.Bounds(Item, Index).Size();
         const float X = Grid.X + Pos.X*Cell, Y = Grid.Y + Pos.Y*Cell;
         const float W = Size.X*Cell-3, H = Size.Y*Cell-3;
         Image("Tile",X-1,Y-1,W+2,H+2,Color(TEXT("214451")).CopyWithNewOpacity(Opacity));
@@ -186,8 +196,15 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
         }
         else if (Item == EPackItem::Bait)
         {
-            const int32 Count = Storage.BaitCount();
-            Image(JarArt,X+5,Y+1,36,42,Tint);
+            const auto& Stack = Stacks[Index];
+            const int32 Count = Stack.Units;
+            Image(Count ? LakeBait::Get(Stack.Type).Icon : TEXT("BaitEmpty"),X+5,Y+1,36,42,Tint);
+            if (Count && Storage.EquippedBait()==Stack.Type)
+            {
+                Image("Tile",X+1,Y+1,15,17,Color(TEXT("091C26")).CopyWithNewOpacity(Opacity));
+                FSlateDrawElement::MakeLines(Out,++Layer,PaintAt(X+2,Y+2,1,1),
+                    {{1,7},{5,11},{12,3}},ESlateDrawEffect::None,Aqua.CopyWithNewOpacity(Opacity),true,2);
+            }
             const float Badge = Count>=100 ? 41.f : Count>=10 ? 32.f : 24.f;
             Image("Tile",X+W-Badge,Y+H-19,Badge,19,Color(TEXT("091C26")).CopyWithNewOpacity(.96f*Opacity));
             Label(FString::Printf(TEXT("x%d"),Count),X+W-Badge+4,Y+H-19,11,
@@ -196,18 +213,22 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
         else
             Image("Cooler",X+13,Y+6,133,93,Tint);
     };
-    for (const auto Item : FPackStorage::GridItems)
+    const auto DrawSlot = [&](EPackItem Item, int32 Index)
     {
-        if (!Storage.Bounds(Item).Area()) continue;
-        const bool Current = Item == Selected;
-        const bool Hover = Storage.At(GridCell(Pointer)) == Item && !Dragging;
-        DrawItem(Item, Storage.Bounds(Item).Min, Current ? Gold : Hover ? White : Color(TEXT("568794")),
+        const auto Bounds = Storage.Bounds(Item, Index);
+        if (!Bounds.Area()) return;
+        const bool Current = Item == Selected && Index == SelectedStack;
+        const bool Hover = Bounds.Contains(GridCell(Pointer)) && !Dragging;
+        DrawItem(Item, Index, Bounds.Min, Current ? Gold : Hover ? White : Color(TEXT("568794")),
             Current && Dragging ? .28f : 1.f);
-    }
+    };
+    for (const auto Item : FPackStorage::SingleItems) DrawSlot(Item, 0);
+    for (int32 I=0; I<Stacks.Num(); ++I) DrawSlot(EPackItem::Bait, I);
 
     const bool Cooler = Selected == EPackItem::Container;
     const bool Drill = Selected == EPackItem::Drill;
-    const bool Bait = Selected == EPackItem::Bait;
+    const bool Bait = Selected == EPackItem::Bait && Stacks.IsValidIndex(SelectedStack);
+    const EBait Type = Bait ? Stacks[SelectedStack].Type : Storage.EquippedBait();
     const bool Rocket = Selected == EPackItem::Firework;
     if (Cooler && Storage.Catch().Num())
     {
@@ -229,12 +250,12 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
         }
     }
     else if (Cooler) Image("Cooler",677,158,214,150);
-    else if (Bait) Image(JarArt,712,148,144,168);
+    else if (Bait) Image(Stacks[SelectedStack].Units ? LakeBait::Get(Type).Icon : TEXT("BaitEmpty"),712,148,144,168);
     else if (Rocket) Image("Firework",695,149,178,178);
     else if (Drill) Image("DrillDetail",632,159,304,172);
     else Image(Pack->RodLevel>=2 ? "RodDetail2" : "RodDetail",616,140,336,198);
 
-    Label(Rocket ? TEXT("Starburst rocket") : Bait ? TEXT("Jar of worms") : Drill ? TEXT("Ice drill") : Cooler ? TEXT("Fish container") :
+    Label(Rocket ? TEXT("Starburst rocket") : Bait ? LakeBait::Get(Type).Label : Drill ? TEXT("Ice drill") : Cooler ? TEXT("Fish container") :
           Pack->RodLevel==1 ? TEXT("Simple fishing rod") : TEXT("Fishing rod"),
           640,354,20,White);
     if (Rocket)
@@ -243,9 +264,12 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
         Label(TEXT("E   Light the 5-second fuse!"),640,421,12,Gold);
     }
     else if (Bait)
-        Label(Storage.BaitCount() ? TEXT("Uses one jar per cast.") :
-              Storage.BaitStock() ? TEXT("Buy more worms at the red hut.") : TEXT("The shop has sold out."),
-              640,399,13,Storage.BaitCount() ? Muted : Gold,false);
+    {
+        const bool Equipped = Type==Storage.EquippedBait() && Storage.BaitCount(Type);
+        Label(Equipped ? TEXT("Equipped") : Storage.BaitCount(Type) ? TEXT("Click to equip") : TEXT("Empty"),
+              832,364,11,Equipped ? Aqua : Gold);
+        Label(LakeFish::Targets(Type),640,398,12,Muted,false);
+    }
     else
         Label(Drill ? TEXT("Always carried with you.") : Cooler ? TEXT("Keeps your catch on the ice.") :
           TEXT("Hold left mouse to reel in."),640,399,13,Muted,false);
@@ -260,8 +284,15 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
     }
     else if (Bait)
     {
-        Label(TEXT("JARS LEFT"),640,468,11,Muted);
-        Label(FString::FromInt(Storage.BaitCount()),640,492,16,Storage.BaitCount() ? Aqua : Gold);
+        const auto& Stack = Stacks[SelectedStack];
+        const int32 Casts = Storage.BaitCount(Type);
+        Label(Stack.Units ? FString::Printf(TEXT("%d per jar   /   %d %s left"),Storage.BaitPerJar,Casts,
+            Casts==1 ? TEXT("cast") : TEXT("casts")) :
+            FString(TEXT("Restock at Maya's red hut.")),640,421,12,Gold);
+        Label(TEXT("BAIT IN CELL"),640,468,11,Muted);
+        Label(FString::Printf(TEXT("%d / %d"),Stack.Units,Storage.BaitCapacity),640,492,16,Stack.Units ? Aqua : Gold);
+        Label(TEXT("JARS"),812,468,11,Muted);
+        Label(FString::Printf(TEXT("%d / %d"),Stack.JarCount(),Storage.JarsPerCell),812,492,16,White);
     }
     else if (Cooler)
     {
@@ -273,9 +304,12 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
         Label(TEXT("LEVEL"),640,468,11,Muted);
         Label(FString::FromInt(Drill ? Pack->DrillLevel : Pack->RodLevel),640,492,16,Aqua);
     }
-    Label(Drill ? TEXT("SLOT") : TEXT("GRID SIZE"),812,468,11,Muted);
-    const auto Size = Storage.Bounds(Selected).Size();
-    Label(Drill ? FString(TEXT("Essential")) : FString::Printf(TEXT("%d \u00D7 %d"), Size.X, Size.Y),812,492,16,White);
+    if (!Bait)
+    {
+        Label(Drill ? TEXT("SLOT") : TEXT("GRID SIZE"),812,468,11,Muted);
+        const auto Size = Storage.Bounds(Selected).Size();
+        Label(Drill ? FString(TEXT("Essential")) : FString::Printf(TEXT("%d \u00D7 %d"), Size.X, Size.Y),812,492,16,White);
+    }
 
     Label(TEXT("ESSENTIALS"),616,560,12,Muted);
     Label(TEXT("Fixed"),904,558,12,Muted,false);
@@ -284,7 +318,7 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
     Image("Drill",628,612,82,47);
     Label(TEXT("Ice drill"),729,611,15,White);
     Label(FString::Printf(TEXT("Level %d"), Pack->DrillLevel),729,640,12,Gold);
-    Label(Dragging ? TEXT("Release to place   \u2022   Right-click to cancel") : TEXT("Click to inspect   \u2022   Drag to move"),
+    Label(Dragging ? TEXT("Release to place   \u2022   Right-click to cancel") : TEXT("Click to inspect or equip bait   \u2022   Drag to move"),
           76,709,12,Muted,false);
     Label(TEXT("B"),855,709,12,White);
     Label(TEXT("Close"),892,708,13,White,false);
@@ -292,8 +326,8 @@ int32 SBackpack::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect
     if (Dragging)
     {
         const auto Target = Destination();
-        const bool Valid = Storage.CanMove(Selected, Target);
-        DrawItem(Selected, Target, Valid ? Aqua : Color(TEXT("FF675C")), .85f);
+        const bool Valid = Storage.CanMove(Selected, Target, SelectedStack);
+        DrawItem(Selected, SelectedStack, Target, Valid ? Aqua : Color(TEXT("FF675C")), .85f);
     }
     return Layer;
 }

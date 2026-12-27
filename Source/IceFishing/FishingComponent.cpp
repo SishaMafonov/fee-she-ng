@@ -1,7 +1,9 @@
 #include "FishingComponent.h"
+#include "FishAlmanac.h"
 #include "FishSpecies.h"
 #include "BackpackComponent.h"
 #include "DrillComponent.h"
+#include "FireworkComponent.h"
 #include "LakeGameMode.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -10,6 +12,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -42,10 +46,15 @@ UFishingComponent::UFishingComponent()
     PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
     for (const TCHAR* Name : {TEXT("AnglerRod"),TEXT("AnglerSpool"),TEXT("RightMitten"),TEXT("LeftMitten"),
                               TEXT("AnglerRod2"),TEXT("AnglerSpool2"),
-                              TEXT("FishingLine"),TEXT("FishingFloat"),TEXT("BaitedHook")})
+                              TEXT("FishingLine"),TEXT("FishingFloat")})
     {
         ConstructorHelpers::FObjectFinder<UStaticMesh> Asset(*(FString(TEXT("/Game/Winter/"))+Name));
         Art.Add(FName(Name),Asset.Object);
+    }
+    for (const auto& Type : LakeBait::Types)
+    {
+        ConstructorHelpers::FObjectFinder<UStaticMesh> Asset(*(FString(TEXT("/Game/Winter/"))+Type.Hook));
+        Art.Add(FName(Type.Hook),Asset.Object);
     }
     static_assert(UE_ARRAY_COUNT(MotionNames)==int32(EMotion::Count),"Missing fish animation");
     for (const auto& Entry : LakeFish::Species)
@@ -79,6 +88,7 @@ void UFishingComponent::BeginPlay()
 {
     Super::BeginPlay();
     Walker = CastChecked<ALakeWalker>(GetOwner());
+    Almanac = UFishAlmanac::Load(TEXT("FishAlmanac_")+UGameplayStatics::GetCurrentLevelName(this,true));
     Rod = AddPart(TEXT("AnglerRod"));
     for (const TCHAR* Name : {TEXT("LeftMitten"),TEXT("RightMitten")})
         AddPart(FName(Name))->AttachToComponent(Rod, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
@@ -88,7 +98,7 @@ void UFishingComponent::BeginPlay()
     UpperLine = AddPart(TEXT("FishingLine"));
     Float = AddPart(TEXT("FishingFloat"));
     Leader = AddPart(TEXT("FishingLine"));
-    Hook = AddPart(TEXT("BaitedHook"));
+    Hook = AddPart(LakeBait::Get(Walker->Backpack->Storage.EquippedBait()).Hook);
     Fish = NewObject<USkeletalMeshComponent>(Walker,TEXT("CatchFish"));
     Fish->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Fish->SetGenerateOverlapEvents(false);
@@ -99,6 +109,17 @@ void UFishingComponent::BeginPlay()
     Fish->SetSkeletalMesh(FishMeshes[SpeciesIndex]);
     Fish->RegisterComponent();
     Fish->SetComponentTickEnabled(false);
+}
+
+void UFishingComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if (Almanac) Almanac->SaveIfDirty();
+    Super::EndPlay(Reason);
+}
+
+bool UFishingComponent::IsNextLevelUnlocked() const
+{
+    return Almanac && Almanac->IsNextLevelUnlocked();
 }
 
 void UFishingComponent::Animate(EMotion Next)
@@ -126,21 +147,43 @@ void UFishingComponent::SelectSpecies(int32 Index)
 
 void UFishingComponent::NextFish()
 {
-    if (Preview) SelectSpecies((SpeciesIndex+1)%LakeFish::Count);
+    CyclePreview(1);
 }
 
 void UFishingComponent::PreviousFish()
 {
-    if (Preview) SelectSpecies((SpeciesIndex+LakeFish::Count-1)%LakeFish::Count);
+    CyclePreview(-1);
 }
 
-void UFishingComponent::TogglePreview()
+void UFishingComponent::CyclePreview(int32 Direction)
 {
-    if (Walker->InShop()) return;
-    if (Preview) { Stow(); return; }
-    if (HasLineOut() || Walker->Backpack->IsOpen() || Walker->IsSubmerged() || Walker->Drill->IsDrilling()) return;
+    if (!Preview) return;
+    for (int32 Step=1; Step<LakeFish::Count; ++Step)
+    {
+        const int32 Index = (SpeciesIndex+Step*Direction+LakeFish::Count)%LakeFish::Count;
+        if (Almanac->HasCaught(Index))
+        {
+            SelectSpecies(Index);
+            return;
+        }
+    }
+}
+
+void UFishingComponent::ToggleAlmanac()
+{
+    auto* Pack = Walker->Backpack;
+    if (Pack->IsAlmanacOpen()) { Pack->Close(); return; }
+    if (HasLineOut() || Pack->IsOpen() || Walker->InShop() || Walker->IsSubmerged() ||
+        Walker->Drill->IsDrilling() || Walker->Firework->IsPlaying()) return;
     Stow();
-    SelectSpecies(0);
+    Pack->Open(::Cast<APlayerController>(Walker->GetController()),UBackpackComponent::EPanel::Almanac);
+}
+
+void UFishingComponent::PreviewFish(int32 Index)
+{
+    if (!Walker->Backpack->IsAlmanacOpen() || !Almanac->HasCaught(Index)) return;
+    Walker->Backpack->Close();
+    SelectSpecies(Index);
     Preview = true;
     Animate(EMotion::Idle);
     SetComponentTickEnabled(true);
@@ -176,8 +219,26 @@ void UFishingComponent::Toggle()
     const bool Strong = Walker->Backpack->RodLevel>=2;
     Rod->SetStaticMesh(Art.FindChecked(Strong ? TEXT("AnglerRod2") : TEXT("AnglerRod")));
     Reel->SetStaticMesh(Art.FindChecked(Strong ? TEXT("AnglerSpool2") : TEXT("AnglerSpool")));
+    Hook->SetStaticMesh(Art.FindChecked(LakeBait::Get(Walker->Backpack->Storage.EquippedBait()).Hook));
     Equipped = true;
     SetComponentTickEnabled(true);
+}
+
+void UFishingComponent::ChangeBait()
+{
+    if (!Equipped || HasLineOut() || Walker->Backpack->IsOpen() || Walker->IsSubmerged()) return;
+    auto& Box = Walker->Backpack->Storage;
+    if (Box.CycleBait())
+    {
+        Hook->SetStaticMesh(Art.FindChecked(LakeBait::Get(Box.EquippedBait()).Hook));
+        HintUntil = 0.f;
+    }
+    else if (Box.BaitCount())
+    {
+        Feedback = TEXT("Buy other bait at Maya's red hut.");
+        FeedbackIcon = LakeBait::Get(Box.EquippedBait()).Icon;
+        HintUntil = GetWorld()->TimeSeconds+2.f;
+    }
 }
 
 void UFishingComponent::Stow()
@@ -291,10 +352,10 @@ void UFishingComponent::FinishAttempt(FFishingFight::EResult Outcome)
     switch (Outcome)
     {
         case Result::Withdraw:
-            Feedback = TEXT("Hook's back! The worm stayed for a swim.");
+            Feedback = TEXT("Hook's back! The bait stayed for a swim.");
             break;
         case Result::NoFish:
-            Feedback = TEXT("Sneaky fish!\nYour worm vanished without a single wiggle!");
+            Feedback = TEXT("Sneaky fish!\nYour bait vanished without a single wiggle!");
             break;
         case Result::TooHeavy:
         {
@@ -328,6 +389,13 @@ void UFishingComponent::FinishAttempt(FFishingFight::EResult Outcome)
             const FString Name = FString(Entry.Label).ToLower();
             const TCHAR* Article = FString(TEXT("aeiou")).Contains(Name.Left(1)) ? TEXT("an") : TEXT("a");
             Feedback = FString::Printf(TEXT("Woohoo! You caught %s %s!"),Article,*Name);
+            // Landing earns the entry even when a full container forces a release.
+            if (Almanac->RecordCatch(SpeciesIndex))
+            {
+                Feedback += IsNextLevelUnlocked() ? TEXT("\nWinter Lake complete! Next level unlocked.")
+                    : FString::Printf(TEXT("\nNew in your almanac!   %d / %d species   [P]"),Almanac->Count(),LakeFish::Count);
+            }
+            if (Almanac->HasUnsavedChanges()) Feedback += TEXT("\nCould not save your almanac.");
             if (!Kept) Feedback += TEXT("\nFull box! Back it goes. Sell some fish to Maya.");
             break;
         }
@@ -357,8 +425,8 @@ FVector UFishingComponent::HookPosition() const
 FString UFishingComponent::Prompt() const
 {
     if (Preview)
-        return FString::Printf(TEXT("%d/%d   %s   /   %s      Arrows   Fish      Click   Motion      P   Close"),
-            SpeciesIndex+1,LakeFish::Count,LakeFish::Species[SpeciesIndex].Label,MotionNames[int32(Motion)]);
+        return FString::Printf(TEXT("%s   /   %s      Arrows   Catches      Click   Motion      P   Almanac"),
+            LakeFish::Species[SpeciesIndex].Label,MotionNames[int32(Motion)]);
     if (AttemptInProgress()) return FString();
     if (GetWorld()->TimeSeconds < HintUntil) return Feedback;
     if (HasLineOut()) return FString();
@@ -370,9 +438,11 @@ FString UFishingComponent::Prompt() const
 
 FString UFishingComponent::EmptyBaitHint() const
 {
-    return Walker->Backpack->Storage.BaitStock()
-        ? TEXT("Out of bait! Maya has more worms at the red hut.")
-        : TEXT("Out of bait! Even Maya's jars are empty.");
+    const auto& Box = Walker->Backpack->Storage;
+    if (Box.HasOtherBait()) return TEXT("Jar empty! Press Q to switch bait.");
+    for (int32 I=0; I<LakeBait::Count; ++I)
+        if (Box.JarStock(EBait(I))) return TEXT("Out of bait! Buy more at Maya's red hut.");
+    return TEXT("Out of bait! Even Maya's jars are empty.");
 }
 
 UTexture2D* UFishingComponent::PromptIcon() const
@@ -413,13 +483,13 @@ void UFishingComponent::TickComponent(float Delta, ELevelTick Type, FActorCompon
     {
         Cast = FMath::Min(1.f,Cast+Delta/1.85f);
         // Charge once when the hook settles and the encounter begins.
-        // Cancelled swings are free. The last jar buys a complete encounter.
+        // Cancelled swings are free. Keep the chosen type even on the last piece.
         if (Cast>=1.f && !Walker->Backpack->Storage.UseBait())
             Retrieve();
         else if (Cast>=1.f)
         {
             State = ELine::Fishing;
-            Fight.Begin(Now,Walker->Backpack->RodLevel);
+            Fight.Begin(Now,Walker->Backpack->RodLevel,Walker->Backpack->Storage.EquippedBait());
         }
     }
     else if (State == ELine::Fishing) UpdateFight(Now,FFishingFight::EInput::Tick);

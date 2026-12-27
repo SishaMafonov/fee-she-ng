@@ -305,11 +305,21 @@ void ADrillHUD::DrawHUD()
     }
     FString Text = Walker->Firework->Prompt();
     if (Text.IsEmpty() && !Walker->Fishing->HasLineOut() && Walker->Shop) Text = Walker->Shop->Prompt(Walker);
-    if (Text.IsEmpty() && Walker->Fishing->IsEquipped())
+    if (Walker->Fishing->IsEquipped())
     {
         const FString Result = Walker->Fishing->Prompt();
-        if (!Result.IsEmpty()) DrawFishingResult(Result, Walker->Fishing->PromptIcon());
+        if (Text.IsEmpty() && !Result.IsEmpty()) DrawFishingResult(Result, Walker->Fishing->PromptIcon());
         if (Walker->Fishing->HasLineOut()) return;
+        const auto& Box = Walker->Backpack->Storage;
+        const auto& Bait = LakeBait::Get(Box.EquippedBait());
+        const float S = FMath::Min(Canvas->SizeY/800.f,Canvas->SizeX/1050.f);
+        const FLinearColor Ink(.008f,.026f,.042f,.94f), Mint(.22f,.83f,.65f);
+        DrawRect(Ink,24*S,24*S,246*S,76*S);
+        DrawTexture(Walker->Backpack->Art(Bait.Icon),32*S,30*S,54*S,63*S,0,0,1,1);
+        DrawText(FString::Printf(TEXT("%s   x%d"),Bait.Label,Box.BaitCount()),FLinearColor::White,
+            94*S,34*S,GEngine->GetLargeFont(),1.7f*S);
+        DrawText(Box.HasOtherBait() ? TEXT("Q   Switch bait") : TEXT("P   Fish almanac"),Mint,
+            94*S,65*S,GEngine->GetLargeFont(),1.35f*S);
     }
     else if (Text.IsEmpty()) Text = Rod ? Walker->Fishing->Prompt() : Drill->Prompt();
     if (Text.IsEmpty() && !Rod) return;

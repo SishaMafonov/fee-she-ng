@@ -3,9 +3,11 @@ from pathlib import Path
 import unreal as u
 
 source = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_saved_dir())) / "PackArt"
-bait = ("Bait","BaitEmpty")
+special = ("CornBait","MinnowBait","ShrimpBait","AnchovyBait")
+bait = ("Bait","BaitEmpty") + special
 items = ("Panel","Cooler","Rod","RodDetail","Drill","DrillDetail","Tile","Outline") + bait
-for name in bait if "-BaitOnly" in u.SystemLibrary.get_command_line() else items:
+args = u.SystemLibrary.get_command_line()
+for name in special if "-SpecialBait" in args else bait if "-BaitOnly" in args else items:
     task = u.AssetImportTask()
     for key,value in dict(filename=str(source/(name+".png")),destination_path="/Game/Backpack",
                           automated=True,replace_existing=True,save=False).items():

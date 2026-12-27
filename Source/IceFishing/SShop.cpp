@@ -6,11 +6,17 @@
 
 namespace
 {
-    enum ETrade { CloseShop, Upgrade, Minus, Plus, Buy, SellAllFish, SellFirst };
+    enum ETrade { CloseShop, Upgrade, Minus, Plus, Buy, SellAllFish, ChooseFirst, SellFirst=ChooseFirst+LakeBait::Count };
     const FSlateRect Buttons[] = {
-        FSlateRect(1022,30,1066,74), FSlateRect(52,328,422,375), FSlateRect(174,516,218,558),
-        FSlateRect(281,516,325,558), FSlateRect(52,577,422,630), FSlateRect(716,610,1045,659)
+        FSlateRect(1022,30,1066,74), FSlateRect(52,316,422,363), FSlateRect(174,523,218,565),
+        FSlateRect(281,523,325,565), FSlateRect(52,577,422,630), FSlateRect(716,610,1045,659)
     };
+
+    FSlateRect BaitTab(int32 Index)
+    {
+        const float X = 52+76*Index;
+        return FSlateRect(X,398,X+66,458);
+    }
 
     FSlateRect Sale(int32 Row)
     {
@@ -22,6 +28,8 @@ namespace
     {
         for (int32 I=0; I<UE_ARRAY_COUNT(Buttons); ++I)
             if (Buttons[I].ContainsPoint(P)) return I;
+        for (int32 I=0; I<LakeBait::Count; ++I)
+            if (BaitTab(I).ContainsPoint(P)) return ChooseFirst+I;
         for (int32 I=0; I<LakeFish::Count; ++I)
             if (Sale(I).ContainsPoint(P)) return SellFirst+I;
         return INDEX_NONE;
@@ -52,7 +60,8 @@ void SShop::Construct(const FArguments& Args)
         Brush.SetResourceObject(Pack->Art(Name));
         Brush.DrawAs = ESlateBrushDrawType::Image;
     };
-    Add("Bait");
+    SelectedBait = Pack->Storage.EquippedBait();
+    for (const auto& Type : LakeBait::Types) Add(Type.Icon);
     Add("RodDetail2");
     Add("Tile");
     Add("Outline");
@@ -118,9 +127,15 @@ void SShop::Trade(int32 Action)
     auto& Box = Pack->Storage;
     Warning = false;
     Message.Reset();
+    if (Action>=ChooseFirst && Action<SellFirst)
+    {
+        SelectedBait = EBait(Action-ChooseFirst);
+        Quantity = 1;
+        return;
+    }
     if (Action==Plus || Action==Minus)
     {
-        Quantity = FMath::Clamp(Quantity+(Action==Plus ? 1 : -1),1,FMath::Max(1,Box.BaitStock()));
+        Quantity = FMath::Clamp(Quantity+(Action==Plus ? 1 : -1),1,FMath::Max(1,Box.JarsAvailable(SelectedBait)));
         return;
     }
     if (Action==Upgrade)
@@ -131,10 +146,12 @@ void SShop::Trade(int32 Action)
     }
     else if (Action==Buy)
     {
-        if (!Box.BaitStock()) return;
-        if (Box.BuyJars(Quantity))
+        if (!Box.JarsAvailable(SelectedBait)) return;
+        if (Box.BuyJars(Quantity,SelectedBait))
         {
-            Message = FString::Printf(TEXT("Bait added to your backpack. You have %d jars."),Box.BaitCount());
+            Message = FString::Printf(TEXT("%s    /    %d casts added. %s"),LakeBait::Get(SelectedBait).Label,
+                Quantity*Box.BaitPerJar,SelectedBait==Box.EquippedBait() ? TEXT("Equipped.") :
+                TEXT("Click the jar in your backpack to equip it."));
             Quantity = 1;
         }
         else { Warning = true; Message = TEXT("Not enough money. Try fewer jars or sell a fish."); }
@@ -186,8 +203,8 @@ int32 SShop::OnPaint(const FPaintArgs&,const FGeometry& G,const FSlateRect&,
     Text(FPackStorage::Money(Box.Balance()),809,31,24,Gold);
     Button(CloseShop,TEXT("X"),Muted,true,15);
     Text(TEXT("SHOP SUPPLIES"),35,111,14,Muted);
-    Draw("Tile",32,155,411,240,Panel);
-    Draw("Tile",32,408,411,272,Panel);
+    Draw("Tile",32,155,411,222,Panel);
+    Draw("Tile",32,386,411,294,Panel);
     Draw("Tile",51,174,134,120,Tile);
     Draw("RodDetail2",51,193,134,76);
     Text(TEXT("Level 2 rod"),202,173,21,White);
@@ -196,18 +213,34 @@ int32 SShop::OnPaint(const FPaintArgs&,const FGeometry& G,const FSlateRect&,
     Text(FPackStorage::Money(Box.RodPrice),203,272,17,Gold);
     const bool Owned = Pack->RodLevel>=2;
     Button(Upgrade,Owned ? TEXT("Equipped") : TEXT("Buy & equip"),Gold,!Owned && Box.Balance()>=Box.RodPrice,Owned ? 138 : 124);
-    Draw("Bait",67,425,81,95);
-    Text(TEXT("Jar of worms"),174,425,20,White);
-    Text(FPackStorage::Money(Box.JarPrice)+TEXT(" each"),175,462,15,Gold);
-    Text(FString::Printf(TEXT("In stock  x%d"),Box.BaitStock()),175,490,12,Muted);
-    Text(TEXT("Quantity"),54,526,13,Muted);
+    for (int32 I=0; I<LakeBait::Count; ++I)
+    {
+        const auto R = BaitTab(I);
+        const bool Selected = SelectedBait==EBait(I);
+        Draw("Tile",R.Left,R.Top,66,60,Selected ? Tile : Ink);
+        Draw(LakeBait::Types[I].Icon,R.Left+11,R.Top+4,44,52);
+        if (Selected || Hit(Pointer)==ChooseFirst+I)
+            Draw("Outline",R.Left,R.Top,66,60,Selected ? Gold : White);
+    }
+    const auto& Bait = LakeBait::Get(SelectedBait);
+    Text(Bait.Label,53,464,16,White);
+    Text(FPackStorage::Money(Bait.JarPrice)+TEXT(" / jar"),198,467,13,Gold);
+    Text(FString::Printf(TEXT("%d left"),Box.JarStock(SelectedBait)),350,468,12,Muted);
+    Text(LakeFish::Targets(SelectedBait),54,494,13,Mint,false);
+    const int32 Available = Box.JarsAvailable(SelectedBait);
+    Text(TEXT("Jars"),54,533,13,Muted);
     Button(Minus,TEXT("-"),Mint,Quantity>1,18);
-    Text(FString::FromInt(Box.BaitStock() ? Quantity : 0),234,524,16,White);
-    Button(Plus,TEXT("+"),Mint,Quantity<Box.BaitStock(),16);
-    const int32 Cost = Quantity*Box.JarPrice;
-    Button(Buy,Box.BaitStock() ? TEXT("Buy bait    /    ")+FPackStorage::Money(Cost) : FString(TEXT("Sold out")),
-        Gold,Box.BaitStock()>0 && Cost<=Box.Balance(),Box.BaitStock() ? 94 : 144);
-    Text(FString::Printf(TEXT("In backpack   x%d"),Box.BaitCount()),55,640,13,Muted);
+    Text(FString::FromInt(Available ? Quantity : 0),Quantity>=100 ? 231 : Quantity>=10 ? 237 : 243,531,16,White);
+    Button(Plus,TEXT("+"),Mint,Quantity<Available,16);
+    const int32 Cost = Quantity*Bait.JarPrice;
+    if (Available)
+        Button(Buy,FString::Printf(TEXT("Buy %d casts    /    %s"),Quantity*Box.BaitPerJar,*FPackStorage::Money(Cost)),
+            Gold,Cost<=Box.Balance(),73);
+    else
+        Button(Buy,Box.JarStock(SelectedBait) ? TEXT("No room for another jar") : TEXT("Sold out"),Gold,false,Box.JarStock(SelectedBait) ? 75 : 144);
+    const int32 Casts = Box.BaitCount(SelectedBait), Jars = Box.JarCount(SelectedBait);
+    Text(FString::Printf(TEXT("%s in pack    /    %d %s    /    %d %s"),Bait.Label,
+        Casts,Casts==1 ? TEXT("cast") : TEXT("casts"),Jars,Jars==1 ? TEXT("jar") : TEXT("jars")),55,640,12,Muted);
     Draw("Tile",460,100,608,580,Panel);
     Text(TEXT("SELL YOUR CATCH"),482,116,14,White);
     Text(TEXT("EACH"),737,119,11,Muted);

@@ -173,7 +173,7 @@ bool ATackleShop::Interact(ALakeWalker* P)
     Movement->StopMovementImmediately();
     if (Action==ETarget::Maya)
     {
-        P->Backpack->Open(PC,true);
+        P->Backpack->Open(PC,UBackpackComponent::EPanel::Catalogue);
         return true;
     }
     const bool Enter = Action==ETarget::Door;
