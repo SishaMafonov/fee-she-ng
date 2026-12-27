@@ -30,6 +30,7 @@ private:
     EBait SelectedBait = EBait::Worms;
     FString Message;
     bool Warning = false;
+    bool ShowFinder = false;
     FReply Close();
     void Trade(int32 Action);
 };

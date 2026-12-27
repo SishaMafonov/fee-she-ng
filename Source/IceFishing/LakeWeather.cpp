@@ -60,7 +60,13 @@ void ALakeWeather::BeginPlay()
     Super::BeginPlay();
     int32 Level = INDEX_NONE;
     FParse::Value(FCommandLine::Get(), TEXT("WeatherLevel="), Level);
-    Forecast.Start(static_cast<int32>(FGuid::NewGuid().A), Level);
+    const auto* Lake = GetWorld()->GetAuthGameMode<ALakeGameMode>();
+    if (Lake && Lake->FixedWeather!=INDEX_NONE)
+    {
+        Level = Lake->FixedWeather;
+        Fixed = true;
+    }
+    Forecast.Start(Lake ? Lake->Seed ^ 0x5A361F : static_cast<int32>(FGuid::NewGuid().A), Level);
 
 #if WITH_EDITOR
     // On the first uncooked launch the skylight can capture a black dome
@@ -96,7 +102,7 @@ void ALakeWeather::Tick(float DeltaSeconds)
 
 void ALakeWeather::UpdateWeather(float DeltaSeconds)
 {
-    const float Intensity = Forecast.Advance(DeltaSeconds);
+    const float Intensity = Forecast.Advance(Fixed ? 0.f : DeltaSeconds);
     auto* PC = GetWorld()->GetFirstPlayerController();
     auto* Player = PC ? Cast<ALakeWalker>(PC->GetPawn()) : nullptr;
     const float Storm = Player && Player->InShop() ? 0.f : Intensity;

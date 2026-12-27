@@ -79,12 +79,17 @@ void AThinIce::Tick(float DeltaSeconds)
     {
         if (Pressure > 0.f)
         {
+            const auto* Lake = GetWorld()->GetAuthGameMode<ALakeGameMode>();
+            Unloaded += DeltaSeconds;
+            if (Lake && Lake->RescueTrial && Offset.SizeSquared2D()<FMath::Square(295.f) &&
+                Unloaded<1.f && Player->GetCharacterMovement()->IsFalling()) return;
             Pressure = 0.f;
             Fracture->SetVisibility(false);
             Hairline->SetVisibility(true);
         }
         return;
     }
+    Unloaded = 0.f;
     if (Pressure == 0.f)
     {
         Hairline->SetVisibility(false);

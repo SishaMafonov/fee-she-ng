@@ -5,6 +5,9 @@
 #include "FishingComponent.h"
 #include "FireworkComponent.h"
 #include "ThinIce.h"
+#include "EngineUtils.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "TackleShop.h"
 #include "Engine/World.h"
 #include "Camera/PlayerCameraManager.h"
@@ -25,9 +28,17 @@ ALakeGameMode::ALakeGameMode()
 
 void ALakeGameMode::StartPlay()
 {
-    Super::StartPlay();
-    int32 Seed = static_cast<int32>(FGuid::NewGuid().A);
+    Seed = static_cast<int32>(FGuid::NewGuid().A);
     FParse::Value(FCommandLine::Get(), TEXT("LakeSeed="), Seed);
+#if !UE_BUILD_SHIPPING
+    FinderTrial = FParse::Param(FCommandLine::Get(),TEXT("LakeFinder"));
+    HabitatTrial = FParse::Param(FCommandLine::Get(),TEXT("LakeHabitats"));
+    PressureTrial = FParse::Param(FCommandLine::Get(),TEXT("LakePressure"));
+    RescueTrial = FParse::Param(FCommandLine::Get(),TEXT("LakeRescue"));
+    if (FParse::Value(FCommandLine::Get(), TEXT("LakeFixedWeather="), FixedWeather))
+        FixedWeather = FMath::Clamp(FixedWeather,0,FLakeForecast::Blizzard);
+#endif
+    Super::StartPlay();
     AThinIce::Generate(GetWorld(), Seed);
     Weather = GetWorld()->SpawnActor<ALakeWeather>();
 }
@@ -70,6 +81,8 @@ void ALakeWalker::SetupPlayerInputComponent(UInputComponent* Input)
     Input->BindAction("ChangeBait", IE_Pressed, Fishing, &UFishingComponent::ChangeBait);
     Input->BindAction("Fish", IE_Pressed, Fishing, &UFishingComponent::Use);
     Input->BindAction("Fish", IE_Released, Fishing, &UFishingComponent::Release);
+    Input->BindAction("LiftFish", IE_Pressed, Fishing, &UFishingComponent::Lift);
+    Input->BindAction("HookWidth", IE_Pressed, Fishing, &UFishingComponent::ToggleHookWidth);
     Input->BindAction("FishPreview", IE_Pressed, Fishing, &UFishingComponent::ToggleAlmanac);
     Input->BindAction("PreviousFish", IE_Pressed, Fishing, &UFishingComponent::PreviousFish);
     Input->BindAction("NextFish", IE_Pressed, Fishing, &UFishingComponent::NextFish);
@@ -138,6 +151,7 @@ void ALakeWalker::FallThroughIce()
 {
     if (bSubmerged) return;
     bSubmerged = true;
+    Fishing->Journal.Event(TEXT("fall"), *Backpack, GetActorLocation());
     Fishing->Stow();
     Drill->Cancel();
     Backpack->Close();
@@ -150,15 +164,61 @@ void ALakeWalker::FallThroughIce()
     GetWorldTimerManager().SetTimer(Recovery, this, &ALakeWalker::ReturnToShore, 1.25f, false);
 }
 
+bool ALakeWalker::FindRescue(FVector& Point) const
+{
+    const FVector Origin = GetActorLocation();
+    const auto* Capsule = GetCapsuleComponent();
+    FCollisionQueryParams Ignore(NAME_None,false,this);
+    const auto Shape = FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius(),
+        Capsule->GetScaledCapsuleHalfHeight());
+    // Search outwards from the fall, starting back toward the bank. Verify
+    // floor, clearance and distance from every hazardous rim independently.
+    for (float Radius : {650.f,850.f,1100.f})
+    {
+        for (int32 I=0; I<16; ++I)
+        {
+            const float Angle = PI+I*PI/8;
+            const FVector XY(Origin.X+Radius*FMath::Cos(Angle),Origin.Y+Radius*FMath::Sin(Angle),0);
+            FHitResult Hit;
+            if (!GetWorld()->LineTraceSingleByChannel(Hit,XY+FVector(0,0,180),XY-FVector(0,0,20),
+                ECC_Visibility,Ignore) || Hit.ImpactNormal.Z<.95f) continue;
+            const auto* GroundMesh = Cast<UStaticMeshComponent>(Hit.GetComponent());
+            const auto* Plate = Cast<AThinIce>(Hit.GetActor());
+            if (!GroundMesh || !GroundMesh->GetStaticMesh()) continue;
+            if (Plate ? Plate->Surface!=GroundMesh || Plate->IsWeak() || Plate->IsBroken() :
+                GroundMesh->GetStaticMesh()->GetFName()!=TEXT("LakeIce")) continue;
+            bool Unsafe = Firework->Occupies(XY);
+            for (TActorIterator<AThinIce> It(GetWorld()); It; ++It)
+                if (It->IsWeak() && FVector::DistSquared2D(It->GetActorLocation(),XY)<FMath::Square(590.f))
+                {
+                    Unsafe = true;
+                    break;
+                }
+            if (Unsafe) continue;
+            const FVector Target = Hit.ImpactPoint+FVector(0,0,Capsule->GetScaledCapsuleHalfHeight()+3.f);
+            if (GetWorld()->OverlapBlockingTestByProfile(Target,FQuat::Identity,
+                Capsule->GetCollisionProfileName(),Shape,Ignore)) continue;
+            Point = Target;
+            return true;
+        }
+    }
+    return false;
+}
+
 void ALakeWalker::ReturnToShore()
 {
-    SetActorTransform(ShoreStart, false, nullptr, ETeleportType::TeleportPhysics);
+    FVector Point;
+    const auto* Lake = GetWorld()->GetAuthGameMode<ALakeGameMode>();
+    const bool Local = Lake && Lake->RescueTrial && FindRescue(Point);
+    if (Local) SetActorLocation(Point,false,nullptr,ETeleportType::TeleportPhysics);
+    else SetActorTransform(ShoreStart, false, nullptr, ETeleportType::TeleportPhysics);
+    Fishing->Journal.Event(TEXT("rescue"),*Backpack,GetActorLocation(),Local ? TEXT("ice") : TEXT("bank"));
     GetCharacterMovement()->StopMovementImmediately();
     GetCharacterMovement()->SetMovementMode(MOVE_Walking);
     bSubmerged = false;
     if (auto* PC = Cast<APlayerController>(GetController()))
     {
-        PC->SetControlRotation(ShoreStart.Rotator());
+        if (!Local) PC->SetControlRotation(ShoreStart.Rotator());
         if (PC->PlayerCameraManager)
             PC->PlayerCameraManager->StartCameraFade(1.f, 0.f, .65f, FLinearColor(.005f,.036f,.065f));
     }

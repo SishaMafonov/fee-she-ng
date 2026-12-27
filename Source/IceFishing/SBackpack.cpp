@@ -1,5 +1,7 @@
 #include "SBackpack.h"
 #include "FishSpecies.h"
+#include "FishingComponent.h"
+#include "LakeGameMode.h"
 #include "Engine/Texture2D.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -131,6 +133,7 @@ FReply SBackpack::OnMouseButtonUp(const FGeometry& G, const FPointerEvent& E)
     if (Held && !Dragging && Pack.IsValid() && Selected==EPackItem::Bait &&
         Pack->Storage.BaitIndexAt(GridCell(Pointer))==SelectedStack)
         Pack->Storage.EquipBait(Pack->Storage.BaitStacks()[SelectedStack].Type);
+    if (Held && Pack.IsValid()) CastChecked<ALakeWalker>(Pack->GetOwner())->Fishing->SaveCareer();
     Held = Dragging = false;
     return FReply::Handled().ReleaseMouseCapture();
 }

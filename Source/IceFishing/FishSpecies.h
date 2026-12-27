@@ -54,6 +54,27 @@ namespace LakeFish
     };
     constexpr int32 Count = UE_ARRAY_COUNT(Species);
 
+    // Trial sizes in millimetres and grams. The art length and sale price
+    // are deliberately independent of the two personal records.
+    struct FSizeRange { int32 MinMM, MaxMM, MinG, MaxG; };
+    constexpr FSizeRange Sizes[] = {
+        {180,410,110,1100}, {140,340,90,900}, {220,510,190,1950}, {240,670,300,5100},
+        {340,960,400,6700}, {250,700,160,3600}, {300,830,110,1550}, {350,1150,400,12100},
+        {420,1400,800,19500}, {210,620,370,3100}
+    };
+    static_assert(UE_ARRAY_COUNT(Sizes)==Count,"Each fish needs a size range");
+
+    enum class EArea { Original, Shore, Trench };
+    inline EArea AreaAt(float X)
+    {
+        return X<0 ? EArea::Shore : EArea::Trench;
+    }
+    inline const TCHAR* AreaLabel(EArea Area)
+    {
+        return Area==EArea::Shore ? TEXT("Western shore") :
+            Area==EArea::Trench ? TEXT("Eastern trench") : TEXT("Winter Lake");
+    }
+
     inline FString Targets(EBait Bait)
     {
         TArray<FString> Names;
@@ -64,16 +85,23 @@ namespace LakeFish
 
     // Keep the relative rarity of eligible fish. Incompatible species have no
     // interval in this draw, so they cannot take a bite away from the player.
-    inline int32 Draw(int32 PercentRoll, EBait Bait)
+    inline int32 Draw(int32 PercentRoll, EBait Bait, EArea Area=EArea::Original)
     {
+        // Only anchovy encounters participate in the first habitat trial.
+        constexpr int32 Shore[]  = {0,0,0,0,94,0,0,0,3,3};
+        constexpr int32 Trench[] = {0,0,0,0,65,0,0,0,28,7};
+        static_assert(UE_ARRAY_COUNT(Shore)==Count && UE_ARRAY_COUNT(Trench)==Count,"Check habitats");
+        const int32* Weights = Bait!=EBait::Anchovies || Area==EArea::Original ? nullptr :
+            Area==EArea::Shore ? Shore : Trench;
         int32 Total = 0;
-        for (const auto& Entry : Species)
-            if (Entry.Takes(Bait)) Total += Entry.Weight;
+        for (int32 I=0; I<Count; ++I)
+            if (Species[I].Takes(Bait)) Total += Weights ? Weights[I] : Species[I].Weight;
+        if (!Total && Weights) return Draw(PercentRoll,Bait);
         int32 Roll = PercentRoll*Total/100;
         for (int32 I=0; I<Count; ++I)
         {
             if (!Species[I].Takes(Bait)) continue;
-            Roll -= Species[I].Weight;
+            Roll -= Weights ? Weights[I] : Species[I].Weight;
             if (Roll<0) return I;
         }
         checkNoEntry();

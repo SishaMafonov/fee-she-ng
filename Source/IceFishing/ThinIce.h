@@ -45,4 +45,5 @@ private:
     bool bWeak = false;
     bool bBroken = false;
     float Pressure = 0.f;
+    float Unloaded = 0.f;
 };

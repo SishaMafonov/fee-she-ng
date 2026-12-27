@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/GameModeBase.h"
+#include "LakeAreas.h"
 #include "LakeGameMode.generated.h"
 
 UCLASS()
@@ -13,6 +14,13 @@ public:
     ALakeGameMode();
     virtual void StartPlay() override;
     float WeatherIntensity() const;
+    bool HabitatTrial = false;
+    bool PressureTrial = false;
+    bool RescueTrial = false;
+    bool FinderTrial = false;
+    FLakePressure Pressure;
+    int32 Seed = 0;
+    int32 FixedWeather = INDEX_NONE;
 
 private:
     UPROPERTY()
@@ -39,6 +47,7 @@ public:
     bool InShop() const;
     virtual void BeginPlay() override;
     void FallThroughIce();
+    bool FindRescue(FVector& Point) const;
     bool IsSubmerged() const { return bSubmerged; }
 private:
     FTransform ShoreStart;

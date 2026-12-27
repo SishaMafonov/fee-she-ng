@@ -1,5 +1,8 @@
 #include "SShop.h"
 #include "FishSpecies.h"
+#include "LakeGameMode.h"
+#include "Engine/World.h"
+#include "FishingComponent.h"
 #include "Engine/Texture2D.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -55,6 +58,8 @@ namespace
 void SShop::Construct(const FArguments& Args)
 {
     Pack = Args._Backpack;
+    const auto* Lake = Pack->GetWorld()->GetAuthGameMode<ALakeGameMode>();
+    ShowFinder = Pack->RodLevel>=2 && Lake && Lake->FinderTrial;
     auto Add = [&](FName Name) {
         auto& Brush = Art.Add(Name);
         Brush.SetResourceObject(Pack->Art(Name));
@@ -125,6 +130,9 @@ void SShop::OnMouseCaptureLost(const FCaptureLostEvent& E)
 void SShop::Trade(int32 Action)
 {
     auto& Box = Pack->Storage;
+    const int32 Before = Box.Balance();
+    const int32 BeforeFish = Box.Catch().Num();
+    const int32 BeforeBait = Box.BaitCount(SelectedBait);
     Warning = false;
     Message.Reset();
     if (Action>=ChooseFirst && Action<SellFirst)
@@ -138,7 +146,21 @@ void SShop::Trade(int32 Action)
         Quantity = FMath::Clamp(Quantity+(Action==Plus ? 1 : -1),1,FMath::Max(1,Box.JarsAvailable(SelectedBait)));
         return;
     }
-    if (Action==Upgrade)
+    const bool Emergency = Action==Buy && Box.NeedsWorms();
+    const bool Finder = Action==Upgrade && ShowFinder;
+    if (Finder)
+    {
+        if (Box.HasFinder()) return;
+        if (Box.BuyFinder(Pack->RodLevel)) Message = TEXT("Finder fitted. Aim at a hole to read bite activity.");
+        else { Warning = true; Message = TEXT("Sell more fish to afford the finder."); }
+    }
+    else if (Emergency)
+    {
+        if (!Box.ClaimWorms()) return;
+        SelectedBait = EBait::Worms;
+        Message = TEXT("Maya    /    Three worms in your jar. Good luck out there!");
+    }
+    else if (Action==Upgrade)
     {
         if (Pack->RodLevel>=2) return;
         if (Box.UpgradeRod(Pack->RodLevel)) Message = TEXT("Level 2 rod equipped! You can now land heavy fish.");
@@ -160,6 +182,16 @@ void SShop::Trade(int32 Action)
     {
         const int32 Paid = Action==SellAllFish ? Box.SellAll() : Box.SellOne(LakeFish::Species[Action-SellFirst].Id);
         if (Paid) Message = FString::Printf(TEXT("Sold!   +%s units added to your wallet."),*FPackStorage::Money(Paid));
+    }
+    if (Emergency || Box.Balance()!=Before)
+    {
+        auto* Player = CastChecked<ALakeWalker>(Pack->GetOwner());
+        const TCHAR* Item = Finder ? TEXT("Finder") : Emergency ? TEXT("Emergency worms") : Action==Upgrade ? TEXT("Rod") : Action==Buy ? LakeBait::Get(SelectedBait).Label :
+            Action==SellAllFish ? TEXT("All") : LakeFish::Species[Action-SellFirst].Id;
+        const int32 Count = Action==Upgrade ? 1 : Action==Buy ? Box.BaitCount(SelectedBait)-BeforeBait :
+            BeforeFish-Box.Catch().Num();
+        Player->Fishing->SaveCareer();
+        Player->Fishing->Journal.Event(TEXT("shop"),*Pack.Get(),Player->GetActorLocation(),Item,Box.Balance()-Before,Count);
     }
 }
 
@@ -207,12 +239,14 @@ int32 SShop::OnPaint(const FPaintArgs&,const FGeometry& G,const FSlateRect&,
     Draw("Tile",32,386,411,294,Panel);
     Draw("Tile",51,174,134,120,Tile);
     Draw("RodDetail2",51,193,134,76);
-    Text(TEXT("Level 2 rod"),202,173,21,White);
-    Text(TEXT("Lands heavy fish"),203,213,14,Mint,false);
-    Text(TEXT("Hold left mouse to reel in."),203,242,12,Muted,false);
-    Text(FPackStorage::Money(Box.RodPrice),203,272,17,Gold);
-    const bool Owned = Pack->RodLevel>=2;
-    Button(Upgrade,Owned ? TEXT("Equipped") : TEXT("Buy & equip"),Gold,!Owned && Box.Balance()>=Box.RodPrice,Owned ? 138 : 124);
+    const bool Finder = ShowFinder;
+    const bool Owned = Finder ? Box.HasFinder() : Pack->RodLevel>=2;
+    const int32 Price = Finder ? Box.FinderPrice : Box.RodPrice;
+    Text(Finder ? TEXT("Depth finder") : TEXT("Level 2 rod"),202,173,21,White);
+    Text(Finder ? TEXT("Reads bite activity") : TEXT("Lands heavy fish"),203,213,14,Mint,false);
+    Text(Finder ? TEXT("Fits your level 2 rod.") : TEXT("Watch for strong pulls."),203,242,12,Muted,false);
+    Text(FPackStorage::Money(Price),203,272,17,Gold);
+    Button(Upgrade,Owned ? TEXT("Equipped") : TEXT("Buy & equip"),Gold,!Owned && Box.Balance()>=Price,Owned ? 138 : 124);
     for (int32 I=0; I<LakeBait::Count; ++I)
     {
         const auto R = BaitTab(I);
@@ -233,7 +267,9 @@ int32 SShop::OnPaint(const FPaintArgs&,const FGeometry& G,const FSlateRect&,
     Text(FString::FromInt(Available ? Quantity : 0),Quantity>=100 ? 231 : Quantity>=10 ? 237 : 243,531,16,White);
     Button(Plus,TEXT("+"),Mint,Quantity<Available,16);
     const int32 Cost = Quantity*Bait.JarPrice;
-    if (Available)
+    if (Box.NeedsWorms())
+        Button(Buy,TEXT("Claim 3 free worms"),Mint,true,84);
+    else if (Available)
         Button(Buy,FString::Printf(TEXT("Buy %d casts    /    %s"),Quantity*Box.BaitPerJar,*FPackStorage::Money(Cost)),
             Gold,Cost<=Box.Balance(),73);
     else

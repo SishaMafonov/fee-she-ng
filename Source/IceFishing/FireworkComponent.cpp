@@ -77,6 +77,7 @@ void UFireworkComponent::Place()
     }
     Player->Fishing->Stow();
     Player->Backpack->Storage.UseFirework();
+    Player->Fishing->SaveCareer();
     Rocket = NewObject<UStaticMeshComponent>(Player);
     Rocket->SetStaticMesh(Model);
     Rocket->SetCollisionEnabled(ECollisionEnabled::NoCollision);

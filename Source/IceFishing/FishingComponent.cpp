@@ -9,6 +9,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
+#include "Sound/SoundWave.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -41,6 +42,7 @@ namespace
 
 UFishingComponent::UFishingComponent()
 {
+    SurgeSound = ConstructorHelpers::FObjectFinder<USoundWave>(TEXT("/Game/Winter/IceCrack")).Object;
     PrimaryComponentTick.bCanEverTick = true;
     PrimaryComponentTick.bStartWithTickEnabled = false;
     PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
@@ -88,7 +90,21 @@ void UFishingComponent::BeginPlay()
 {
     Super::BeginPlay();
     Walker = CastChecked<ALakeWalker>(GetOwner());
-    Almanac = UFishAlmanac::Load(TEXT("FishAlmanac_")+UGameplayStatics::GetCurrentLevelName(this,true));
+    const auto* Lake = GetWorld()->GetAuthGameMode<ALakeGameMode>();
+#if !UE_BUILD_SHIPPING
+    PikeTrial = FParse::Param(FCommandLine::Get(),TEXT("LakePike"));
+#endif
+    Journal.Start(Lake ? Lake->Seed : 0,*Walker->Backpack,Lake && Lake->FixedWeather!=INDEX_NONE);
+    Sizes.Initialize(Journal.Random.GetInitialSeed() ^ 0x681453);
+    const FString Map = UGameplayStatics::GetCurrentLevelName(this,true);
+    Almanac = Journal.Controlled ? UFishAlmanac::Load(FString()) :
+        UFishAlmanac::Load(TEXT("WinterCareer_")+Map,TEXT("FishAlmanac_")+Map);
+    Almanac->RestorePack(*Walker->Backpack);
+#if !UE_BUILD_SHIPPING
+    if (Journal.Controlled && FParse::Param(FCommandLine::Get(),TEXT("LakeComplete")))
+        for (int32 I=0; I<LakeFish::Count; ++I) Almanac->RecordCatch(I);
+#endif
+    Journal.Event(TEXT("start"),*Walker->Backpack,Walker->GetActorLocation());
     Rod = AddPart(TEXT("AnglerRod"));
     for (const TCHAR* Name : {TEXT("LeftMitten"),TEXT("RightMitten")})
         AddPart(FName(Name))->AttachToComponent(Rod, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
@@ -113,8 +129,15 @@ void UFishingComponent::BeginPlay()
 
 void UFishingComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
+    if (State==ELine::Fishing) FinishAttempt(FFishingFight::EResult::Withdraw);
     if (Almanac) Almanac->SaveIfDirty();
+    if (Walker) Journal.Event(TEXT("end"),*Walker->Backpack,Walker->GetActorLocation());
     Super::EndPlay(Reason);
+}
+
+void UFishingComponent::SaveCareer()
+{
+    if (Almanac) Almanac->SavePack(*Walker->Backpack);
 }
 
 bool UFishingComponent::IsNextLevelUnlocked() const
@@ -176,12 +199,14 @@ void UFishingComponent::ToggleAlmanac()
     if (HasLineOut() || Pack->IsOpen() || Walker->InShop() || Walker->IsSubmerged() ||
         Walker->Drill->IsDrilling() || Walker->Firework->IsPlaying()) return;
     Stow();
+    Journal.Event(TEXT("almanac"),*Pack,Walker->GetActorLocation());
     Pack->Open(::Cast<APlayerController>(Walker->GetController()),UBackpackComponent::EPanel::Almanac);
 }
 
 void UFishingComponent::PreviewFish(int32 Index)
 {
     if (!Walker->Backpack->IsAlmanacOpen() || !Almanac->HasCaught(Index)) return;
+    Journal.Event(TEXT("preview"),*Walker->Backpack,Walker->GetActorLocation(),LakeFish::Species[Index].Id);
     Walker->Backpack->Close();
     SelectSpecies(Index);
     Preview = true;
@@ -230,6 +255,7 @@ void UFishingComponent::ChangeBait()
     auto& Box = Walker->Backpack->Storage;
     if (Box.CycleBait())
     {
+        SaveCareer();
         Hook->SetStaticMesh(Art.FindChecked(LakeBait::Get(Box.EquippedBait()).Hook));
         HintUntil = 0.f;
     }
@@ -276,18 +302,21 @@ void UFishingComponent::Use()
     }
     if (Walker->Backpack->Storage.BaitCount()==0)
     {
+        Journal.Event(TEXT("invalid_cast"),*Walker->Backpack,Walker->GetActorLocation(),TEXT("empty_bait"));
         HintUntil = 0.f;
         return;
     }
     auto* Aim = Walker->Drill->AimedHole();
     if (Aim && Aim->IsDepleted())
     {
+        Journal.Event(TEXT("invalid_cast"),*Walker->Backpack,Aim->GetActorLocation(),TEXT("depleted"));
         HintUntil = 0.f;
         return;
     }
     if (!Aim || Walker->GetVelocity().SizeSquared2D()>25.f)
     {
         FeedbackIcon = NAME_None;
+        Journal.Event(TEXT("invalid_cast"),*Walker->Backpack,Walker->GetActorLocation());
         Feedback = TEXT("Stand still and aim into a drilled hole");
         HintUntil = GetWorld()->TimeSeconds + 1.6f;
         return;
@@ -296,6 +325,20 @@ void UFishingComponent::Use()
     Hole = Aim;
     Footing = Walker->GetActorLocation();
     HintUntil = 0.f;
+}
+
+void UFishingComponent::Lift()
+{
+    if (IsFishing() && Fight.Phase==FFishingFight::EPhase::Pulling) Pull(Fight.PullDistance);
+}
+
+void UFishingComponent::ToggleHookWidth()
+{
+    if (!Equipped || HasLineOut() || Walker->Backpack->IsOpen()) return;
+    WideHook = !WideHook;
+    FeedbackIcon = NAME_None;
+    Feedback = WideHook ? TEXT("Wide hook window   /   240 ms") : TEXT("Standard hook window   /   120 ms");
+    HintUntil = GetWorld()->TimeSeconds+2.f;
 }
 
 void UFishingComponent::Release()
@@ -328,15 +371,30 @@ int32 UFishingComponent::RollPercent()
         return Value;
     }
 #endif
-    return FMath::RandHelper(100);
+    return Journal.Random.RandHelper(100);
 }
 
 void UFishingComponent::UpdateFight(float Now, FFishingFight::EInput Input)
 {
     const auto* Lake = GetWorld()->GetAuthGameMode<ALakeGameMode>();
+    const auto LastPull = Fight.Resistance;
+    const bool FirstCheck = Fight.Checks==0;
     const auto Outcome = Fight.Step(Now,Input,[this]() { return RollPercent(); },
         Lake ? Lake->WeatherIntensity() : 0.f);
-    if (Fight.SpeciesIndex != INDEX_NONE) SelectSpecies(Fight.SpeciesIndex);
+    if (Fight.UsePressure && FirstCheck && Fight.Checks && Hole.IsValid())
+        GetWorld()->GetAuthGameMode<ALakeGameMode>()->Pressure.Add(Hole->GetActorLocation(),Fight.CheckAt(1));
+    if (Fight.Resistance==FFishingFight::EPull::Warning && LastPull!=Fight.Resistance)
+        UGameplayStatics::PlaySound2D(this,SurgeSound,.65f,1.8f);
+    if (Fight.SpeciesIndex != INDEX_NONE && !Fight.LengthMM)
+    {
+        SelectSpecies(Fight.SpeciesIndex);
+        const auto& Range = LakeFish::Sizes[SpeciesIndex];
+        Fight.LengthMM = Sizes.RandRange(Range.MinMM,Range.MaxMM);
+        // Couple mass loosely to length, with enough variation for separate records.
+        const float Fraction = float(Fight.LengthMM-Range.MinMM)/(Range.MaxMM-Range.MinMM);
+        Fight.MassG = FMath::RoundToInt(FMath::Lerp(float(Range.MinG),float(Range.MaxG),
+            .75f*Fraction*Fraction+.25f*Sizes.FRand()));
+    }
     if (Outcome != FFishingFight::EResult::Continue) FinishAttempt(Outcome);
 }
 
@@ -371,13 +429,17 @@ void UFishingComponent::FinishAttempt(FFishingFight::EResult Outcome)
         case Result::Missed:
             Feedback = TEXT("That fish was quick!\nCatch the marker in the green next time!");
             break;
+        case Result::Snapped:
+            FeedbackIcon = LakeFish::Species[SpeciesIndex].Id;
+            Feedback = TEXT("Line snapped!\nRelease on the surge warning. Reel when the pull eases.");
+            break;
         case Result::TooSlow:
             FeedbackIcon = LakeFish::Species[SpeciesIndex].Id;
-            Feedback = TEXT("It wiggled free!\nHold the left mouse button to reel in.");
+            Feedback = TEXT("Slack line! It wiggled free.\nHold the left mouse button to reel in.");
             break;
         case Result::MissedPull:
             FeedbackIcon = LakeFish::Species[SpeciesIndex].Id;
-            Feedback = TEXT("So close!\nAt 100%, push the mouse forward to lift the fish!");
+            Feedback = TEXT("Too late to lift!\nPush forward or press R within three seconds.");
             break;
         case Result::Caught:
         {
@@ -390,9 +452,14 @@ void UFishingComponent::FinishAttempt(FFishingFight::EResult Outcome)
             const TCHAR* Article = FString(TEXT("aeiou")).Contains(Name.Left(1)) ? TEXT("an") : TEXT("a");
             Feedback = FString::Printf(TEXT("Woohoo! You caught %s %s!"),Article,*Name);
             // Landing earns the entry even when a full container forces a release.
-            if (Almanac->RecordCatch(SpeciesIndex))
+            const auto Old = Almanac->Record(SpeciesIndex);
+            Feedback += FString::Printf(TEXT("\n%.1f cm   /   %.3f kg"),Fight.LengthMM*.1f,Fight.MassG*.001f);
+            if (Fight.LengthMM>Old.LongestMM || Fight.MassG>Old.HeaviestG)
+                Feedback += TEXT("   /   Personal best!");
+            if (Almanac->RecordCatch(SpeciesIndex,Fight.LengthMM,Fight.MassG,Walker->Backpack))
             {
-                Feedback += IsNextLevelUnlocked() ? TEXT("\nWinter Lake complete! Next level unlocked.")
+                Journal.Event(TEXT("discovery"),*Walker->Backpack,Walker->GetActorLocation(),Entry.Id);
+                Feedback += IsNextLevelUnlocked() ? TEXT("\nWinter Lake complete! All ten species. See your records [P]")
                     : FString::Printf(TEXT("\nNew in your almanac!   %d / %d species   [P]"),Almanac->Count(),LakeFish::Count);
             }
             if (Almanac->HasUnsavedChanges()) Feedback += TEXT("\nCould not save your almanac.");
@@ -401,7 +468,9 @@ void UFishingComponent::FinishAttempt(FFishingFight::EResult Outcome)
         }
         default: checkNoEntry(); return;
     }
-    if (Hole.IsValid())
+    const auto* Lake = GetWorld()->GetAuthGameMode<ALakeGameMode>();
+    Journal.Finish(Fight,Outcome,Now,*Walker->Backpack,Kept,Lake ? Lake->WeatherIntensity() : 0.f);
+    if (Hole.IsValid() && !Fight.UsePressure)
     {
         Hole->FinishAttempt(RollPercent());
         if (Hole->IsDepleted()) Feedback += TEXT("\n")+AFishingHole::MoveHint();
@@ -439,10 +508,11 @@ FString UFishingComponent::Prompt() const
 FString UFishingComponent::EmptyBaitHint() const
 {
     const auto& Box = Walker->Backpack->Storage;
+    if (Box.NeedsWorms()) return TEXT("Out of bait! Ask Maya for free worms at the red hut.");
     if (Box.HasOtherBait()) return TEXT("Jar empty! Press Q to switch bait.");
     for (int32 I=0; I<LakeBait::Count; ++I)
         if (Box.JarStock(EBait(I))) return TEXT("Out of bait! Buy more at Maya's red hut.");
-    return TEXT("Out of bait! Even Maya's jars are empty.");
+    return TEXT("Out of bait! Sell your catch to Maya at the red hut.");
 }
 
 UTexture2D* UFishingComponent::PromptIcon() const
@@ -489,7 +559,20 @@ void UFishingComponent::TickComponent(float Delta, ELevelTick Type, FActorCompon
         else if (Cast>=1.f)
         {
             State = ELine::Fishing;
+            SaveCareer();
             Fight.Begin(Now,Walker->Backpack->RodLevel,Walker->Backpack->Storage.EquippedBait());
+            Fight.ForcedSpecies = Journal.ForcedSpecies;
+            Fight.PikeTrial = PikeTrial;
+            Fight.WideHook = WideHook;
+            const auto* Lake = GetWorld()->GetAuthGameMode<ALakeGameMode>();
+            const auto Point = Hole->GetActorLocation();
+            if (Lake && Lake->HabitatTrial) Fight.Area = LakeFish::AreaAt(Point.X);
+            if (Lake && Lake->PressureTrial)
+            {
+                Fight.UsePressure = true;
+                Fight.Penalty = Lake->Pressure.Penalty(Point,Now);
+            }
+            Journal.BeginCast(Hole->GetActorLocation(),*Walker->Backpack,Lake ? Lake->WeatherIntensity() : 0.f);
         }
     }
     else if (State == ELine::Fishing) UpdateFight(Now,FFishingFight::EInput::Tick);
@@ -528,14 +611,17 @@ void UFishingComponent::Pose(const FTransform& Eye, float Time)
     const float Crank = Reeling && Fight.Held ? (Time-Fight.ReelChangedAt)/Fight.SecondsPerPoint() : 0;
     const float LiftRod = Pulling ? Fight.PullProgress : Landed ? 1.f-Ease(0,.45f,Age) : 0;
     const float Pull = 12.f*LiftRod + (Reeling ? 2.f+1.3f*FMath::Sin(Crank*PI*.5f)+.7f*FMath::Sin(Time*15) : 0);
-    const float Tug = Biting ? Fight.Tug(Time) : 0;
+    const float Bend = Reeling && !Pulling && Fight.ActiveReel ?
+        (Fight.Resistance==FFishingFight::EPull::Warning ? .65f+.2f*FMath::Sin(19*Time) :
+         Fight.Resistance==FFishingFight::EPull::Surge ? 1.5f+.18f*FMath::Sin(30*Time) : 0) : 0;
+    const float Tug = Biting ? Fight.Tug(Time) : Bend;
     const FVector Grip(39+Reach*4,21+Reach*2,-14.5f+Bob+Lift*2-3*Reach-28*Raise+Pull*.37f);
     // Finish just above and to the right of the float, leaving the bore visible.
     const FRotator Aim(17+Lift*11+Bob+4*Reach-26*Raise+Pull-7*Tug+10*Display,
                        -41+29*Reach-24*Display,-3+Lift*5);
     const FTransform Frame = FTransform(Aim,Grip)*Eye;
     Rod->SetWorldTransform(Frame);
-    const float Winding = Reeling ? ((Fight.Held ? Fight.ReelStart+Crank : Fight.Progress)-Fight.StartProgress)*90.f : 0;
+    const float Winding = Reeling ? ((Fight.Held && !Fight.ActiveReel ? Fight.ReelStart+Crank : Fight.Progress)-Fight.StartProgress)*90.f : 0;
     Reel->SetRelativeRotation(FRotator(Winding-1080.f*Ease(.24f,1,Cast),0,0));
 
     const FVector Tip = Frame.TransformPosition(TipEye);

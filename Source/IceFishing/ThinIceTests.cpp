@@ -24,6 +24,10 @@ namespace
         float Next = 0;
         float Deadline = 0;
         FVector Start;
+        FPackStorage Before;
+        bool Local = false;
+        int32 Jumps = 0;
+        float JumpAt = 0;
         FRotator Facing;
 
         void Place(FVector Location, FRotator View)
@@ -66,7 +70,11 @@ namespace
             switch (Step)
             {
                 case 0:
-                    Deadline = Time + 18;
+                    Deadline = Time + 24;
+                    Local = Player->GetWorld()->GetAuthGameMode<ALakeGameMode>()->RescueTrial;
+                    Before = Player->Backpack->Storage;
+                    if (Local)
+                        for (int32 I=0; I<10; ++I) Player->Backpack->Storage.StoreFish(TEXT("Perch"));
                     Start = Player->GetActorLocation();
                     Facing = Player->GetController()->GetControlRotation();
                     Player->Backpack->Storage.Move(EPackItem::Rod, {9,0});
@@ -97,7 +105,26 @@ namespace
                     Place(Center + FVector(0,0,96),FRotator(-65,0,0));
                     break;
                 case 6:
-                    if (!Site->IsBroken()) return false;
+                    if (!Site->IsBroken())
+                    {
+                        if (Local && Site->IsCracking() && Jumps<2)
+                        {
+                            if (JumpAt==0) JumpAt = Time+.18f;
+                            if (Time>=JumpAt && Player->GetCharacterMovement()->IsMovingOnGround())
+                            {
+                                Player->Jump();
+                                ++Jumps;
+                                JumpAt = Time+1.f;
+                            }
+                        }
+                        if (Local && Player->GetCharacterMovement()->IsFalling() && Jumps>0)
+                        {
+                            Player->StopJumping();
+                            Test.TestTrue(TEXT("Jump preserves stress"),Site->IsCracking());
+                        }
+                        return false;
+                    }
+                    if (Local) Test.TestEqual(TEXT("Repeated jumps"),Jumps,2);
                     Test.TestFalse(TEXT("Hole has no ice collision"),Site->Surface->IsCollisionEnabled());
                     Test.TestTrue(TEXT("Open water visible"),Site->Water->IsVisible());
                     break;
@@ -107,7 +134,13 @@ namespace
                     break;
                 case 8:
                     if (Player->IsSubmerged()) return false;
-                    Test.TestTrue(TEXT("Returned to shore"),FVector::Dist2D(Player->GetActorLocation(), Start)<10.f);
+                    if (Local)
+                    {
+                        const float Range = FVector::Dist2D(Player->GetActorLocation(),Center);
+                        Test.TestTrue(TEXT("Safe local rescue"),Range>580 && Range<1200 &&
+                            Player->Backpack->Storage.Catch().Num()==10);
+                    }
+                    else Test.TestTrue(TEXT("Returned to shore"),FVector::Dist2D(Player->GetActorLocation(), Start)<10.f);
                     Test.TestTrue(TEXT("Kept backpack layout"), Player->Backpack->Storage.At({9,9})==EPackItem::Rod);
                     Player->Backpack->Storage.Move(EPackItem::Rod, {0,0});
                     Place(Edge,FRotator(-23,0,0));
@@ -131,7 +164,10 @@ namespace
                     break;
                 case 12:
                     if (Player->IsSubmerged()) return false;
-                    Test.TestTrue(TEXT("Recovered from second fall"),FVector::Dist2D(Player->GetActorLocation(), Start)<10.f);
+                    Test.TestTrue(TEXT("Recovered from second fall"),Local ?
+                        FVector::Dist2D(Player->GetActorLocation(),Center)<1450 :
+                        FVector::Dist2D(Player->GetActorLocation(), Start)<10.f);
+                    Player->Backpack->Storage = Before;
                     Place(Start,Facing);
                     Next = Time+.85f;
                     break;
@@ -169,7 +205,8 @@ bool FThinIceTest::RunTest(const FString& Parameters)
         if (It->IsWeak())
         {
             ++Weak;
-            if (!Site || Center.X < Site->GetActorLocation().X) Site=*It;
+            if (!Site || (World->GetAuthGameMode<ALakeGameMode>()->RescueTrial ?
+                Center.X > Site->GetActorLocation().X : Center.X < Site->GetActorLocation().X)) Site=*It;
         }
     }
     TestEqual(TEXT("Generated candidates"), Count, 56);

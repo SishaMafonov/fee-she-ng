@@ -8,13 +8,15 @@ Use **WASD** to walk, **mouse** to look around, **Left Shift** to run and **Spac
 
 On Windows with the default UE 4.27 installation and the editor target built, double-click **PlayIceFishing.cmd** to start a windowed game.
 
+**Winter Lake playtests**  [PlayWinterLake.cmd](PlayWinterLake.cmd) enables the new pike fight in your career. [PlayPikeTrial.cmd](PlayPikeTrial.cmd) starts an isolated practice outing with level 2 gear and guaranteed pike. See the [trial notes](Winter_Lake_Trials.md) for individual switches, evidence and open playtests.
+
 ## Pine & Fin tackle shop
 
 Turn left at the starting bank and walk up to the door at either end of the red hut. Press **E** to enter. Walk up to Maya at the counter, face her and press **E** to open her catalogue. Click **Sell 1** next to a species or **Sell all** to empty your container. Each button shows what you can sell and the catalogue shows the total before you sell everything.
 
 You start with **100.00 units** and **10 worms**. Click a jar in Maya’s catalogue to see its price and the fish it attracts. Use **−** and **+** to choose a quantity. Every jar covers **10 casts**, and Maya has **100 jars of each type** per session. **Buy & equip** spends **500.00** to replace your starter rod with the teal level 2 rod. Check your balance in the backpack or catalogue.
 
-Press **Esc** to close the catalogue. Face the exit and press **E** near the door to return to the same side of the hut. Your wallet, gear, catch, shop stock and drilled holes last until you restart the game.
+Press **Esc** to close the catalogue. Face the exit and press **E** near the door to return to the same side of the hut. Your wallet, gear, bait, backpack layout and unsold fish carry over. A new outing refreshes the shop, ice, weather and holes. If you have no usable bait, no saleable fish and cannot afford any stocked jar, Maya gives you three free worms in your starter jar. This works even if the shop sells out.
 
 ## Choosing bait
 
@@ -38,11 +40,11 @@ The bait choices draw on the Canal & River Trust’s guides to [worms](https://c
 
 Press **P** outdoors to see all ten Winter Lake species. Each card lists compatible bait. Grey fish also show the minimum rod level you need to land them. Each first catch fills in the fish in colour and adds a check mark. A fish you land with a full box counts even when you release it. Escapes and duplicate catches do not advance the count.
 
-**Catch all ten species to complete Winter Lake and unlock the next level.** Winter Lake is the only map so far. You can keep fishing there after completing the list. The almanac and unlock survive sales and game restarts. They use a separate local save slot per map (`FishAlmanac_WinterLake` for this lake). Future level travel can check `UFishingComponent::IsNextLevelUnlocked()`.
+**Catch all ten species to complete Winter Lake.** Select a species to see your landed count, longest fish and heaviest fish. Full-box releases also count. Selling and previewing never add a landing. The versioned `WinterCareer_WinterLake` save imports prior discoveries and the unlock from `FishAlmanac_WinterLake`, leaving that slot intact. Old sizes remain unknown until a measured landing. The count starts with measured play.
 
 Click a caught fish or use the **arrow keys** and **Enter** to see it up close. **Left-click** cycles through Idle, Swim, Bite, Struggle, Caught and Flop. **Left Arrow** and **Right Arrow** switch between caught fish and keep the selected motion. **P** returns to the list. Press **P** or **Esc** in the list to close it. The almanac is unavailable while fishing with a line out, drilling, submerged, watching a rocket, in the shop or using the backpack.
 
-The preview fits each fish to the camera. During play the fish use their own model sizes. The lengths below are rounded. Each fish's draw weight determines its share of bites relative to other fish that take the same bait. The preview and rod level have no effect on this draw.
+The preview fits each fish to the camera. During play the fish use their own model sizes. The lengths below refer to the models. Each bite gets its own length and weight for records. Each fish's draw weight determines its share of bites relative to other fish that take the same bait. The preview and rod level have no effect on this draw.
 
 | Species | Length | Draw weight | Minimum rod level to land | Units per fish |
 | --- | ---: | ---: | ---: | ---: |
@@ -77,7 +79,7 @@ The artwork ships in `Content/Backpack`. To regenerate it, run `node Tools/PackA
 
 ### Starburst rocket
 
-Each new game gives you one rocket. Close the backpack and press **1** outdoors to place it on open snow or solid ice ahead of you. A successful placement frees its cell. Stand nearby, face the rocket and press **E** to light it. The camera follows the five-second countdown, launch and single burst, then hands control back to you.
+Your starting kit includes one rocket. Placing it spends it for this career. Close the backpack and press **1** outdoors to place it on open snow or solid ice ahead of you. A successful placement frees its cell. Stand nearby, face the rocket and press **E** to light it. The camera follows the five-second countdown, launch and single burst, then hands control back to you.
 
 To rebuild the rocket assets, run `node Tools/PackArt.cjs` and `python Tools/firework_art.py` with NumPy installed, then run `import_firework.py` via the Unreal authoring command.
 
@@ -124,12 +126,12 @@ Check the backpack for remaining bait and the sale value of your catch. You can 
 Press **F** to take out or put away the rod. Stand still on the ice, aim the centre dot into a drilled hole and **left-click**. The player lifts the rod, swings the bait over the opening and lowers the hook. The float settles on the water with the hook 20 cm below it.
 
 1. **Watch the float.** At 5, 10, 15 and 20 seconds the game checks for a fish using the [current weather](#weather). The first success ends the search and a fish swims up to bite. After four misses the line comes back empty, costing one piece of bait in total. Left-clicking while waiting retrieves the line early.
-2. **Set the hook.** When a fish bites, the marker moves back and forth for up to **10 seconds**, taking about **0.86 seconds** each way. Watch a few passes to find the rhythm, then left-click once in the green band in either direction. The band spans 43% to 57% of the meter, giving you 120 milliseconds on each of 12 passes. Clicking outside the band or letting time run out loses the fish.
-3. **Hold to reel in.** Keep the left mouse button down after setting the hook, or press and hold it again. The bar starts at **5%** on both rods. Releasing the button costs **1% per second**. Hold again to resume. At **0%** the fish swims away.
-4. **Lift the fish.** At **100%**, an up arrow appears. Push the mouse forward, away from you, within **3 seconds**. You can let go of the button or keep holding it. The camera stays on the hole during the pull. If the countdown runs out, the fish escapes.
+2. **Set the hook.** When a fish bites, the marker moves back and forth for up to **10 seconds**, taking about **0.86 seconds** each way. Watch a few passes to find the rhythm, then left-click once in the green band in either direction. The band spans 43% to 57% of the meter, giving you 120 milliseconds on each of 12 passes. Before casting, press **H** with the rod equipped to switch between the 120 ms and 240 ms windows. Clicking outside the band or letting time run out loses the fish.
+3. **Hold to reel in.** Keep the left mouse button down after setting the hook, or press and hold it again. The bar starts at **5%** on both rods. On the standard reel, releasing costs **1% per second**. Hold again to resume. In the pike trial, release during the warning and strong pull, then hold during calm water. At 100 tension the line snaps. At **0%** the fish swims away.
+4. **Lift the fish.** At **100%**, an up arrow appears. Push the mouse forward or press **R** within **3 seconds**. You can let go of the button or keep holding it. The camera stays on the hole during the pull. If the countdown runs out, the fish escapes.
 5. **Check the catch.** The fish comes up through the hole and wriggles on the line. A kept fish flops on the ice briefly and counts toward the container immediately. Press **B** and select the container to see totals by species. If all ten spaces are occupied, the fish is released back into the hole. Left-click on the hole to try again.
 
-| Fish | Rod needed | Time per 1% | Uninterrupted hold from 5% |
+| Standard reel | Rod needed | Time per 1% | Uninterrupted hold from 5% |
 |---|---|---|---|
 | Small (perch, crucian carp, bream, zander, eel, anglerfish) | Either rod | 100 ms | 9.5 seconds |
 | Big (carp, pike, catfish, beluga) | Level 2 | 350 ms | 33.25 seconds |

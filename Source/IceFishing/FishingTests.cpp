@@ -506,8 +506,9 @@ namespace
                 HookSpecies = SpeciesId(CatchMesh);
                 Test.TestEqual(TEXT("Rare anglerfish at bait"),HookSpecies,FString(TEXT("Angler")));
                 Test.TestTrue(TEXT("Swims toward bait"),Playing(CatchMesh,TEXT("Swim")));
-                // Let seven passes go by, then hook on the upward stroke.
-                Next = Fight->BiteAt+7.25f*FFishingFight::SweepSeconds;
+                // Photograph the bite two passes before the strike. A frame
+                // capture can itself take longer than the 120 ms target.
+                Next = Fight->BiteAt+5.25f*FFishingFight::SweepSeconds;
                 break;
             }
             case 24:
@@ -586,6 +587,9 @@ namespace
                 Test.TestTrue(TEXT("Result names catch"),Rod->Prompt().Contains(TEXT("caught an anglerfish")));
                 Test.TestTrue(TEXT("Landing earns an entry even on release"),Rod->Almanac->Count()==1 &&
                     Rod->Almanac->HasCaught(LakeFish::Count-1) && Rod->Prompt().Contains(TEXT("New in your almanac")));
+                const auto Measured = Rod->Almanac->Record(LakeFish::Count-1);
+                Test.TestTrue(TEXT("One measurement even for full-box release"),
+                    Measured.Landed==1 && Measured.LongestMM>0 && Measured.HeaviestG>0);
                 Test.TestTrue(TEXT("One depletion draw at landing"),Rod->TestRolls.Num()==0 && Bore->IsDepleted()==FullContainer);
                 if (FullContainer)
                 {

@@ -40,7 +40,7 @@ void ADrillHUD::DrawFight(const FFishingFight& Fight)
         constexpr float Range = 300.f;
         const float Progress = Fight.Sweep(Now);
         const float Marker = Range*(Progress-.5f);
-        const float Band = Range*(Fight.TargetEnd-Fight.TargetStart);
+        const float Band = Range*(Fight.BandEnd()-Fight.BandStart());
         const bool Hit = Fight.InTarget(Progress);
         Pill(0,-195,128,42,Ink);
         Label(TEXT("BITE!"),0,-196,1.96f,Gold);
@@ -84,12 +84,39 @@ void ADrillHUD::DrawFight(const FFishingFight& Fight)
         Disc(0,Tip,5,Mint);
         Label(FString::Printf(TEXT("%.1f s"),Left),0,54,1.9f,Clock);
         Pill(0,118,354,56,Ink);
-        Label(TEXT("Push the mouse forward!"),0,118,1.65f,White);
+        Label(TEXT("Push forward or press R"),0,118,1.65f,White);
         Pill(0,164,306,14,Ink);
         Rect(-150+150*Left/Fight.PullSeconds,164,300*Left/Fight.PullSeconds,8,Clock);
         return;
     }
 
+    if (Fight.ActiveReel)
+    {
+        using Pull = FFishingFight::EPull;
+        const bool Warning = Fight.Resistance==Pull::Warning;
+        const bool Surge = Fight.Resistance==Pull::Surge;
+        const bool Ease = Warning || Surge || Fight.Tension>=75.f;
+        const FLinearColor Alert(1,.27f,.10f);
+        const auto Meter = [&](const TCHAR* Name, float Value, float Row, FLinearColor C)
+        {
+            Label(Name,-104,Row,1.26f,White);
+            Rect(31,Row,153,13,Rim);
+            Rect(-45+Value*.76f,Row,1.52f*Value,11,C);
+            Label(FString::FromInt(FMath::RoundToInt(Value)),139,Row,1.32f,C);
+        };
+        Rect(0,0,368,208,Ink);
+        Rect(-180,0,5,208,Ease ? Gold : Mint);
+        Label(Warning ? TEXT("!   SURGE COMING") : Surge ? TEXT("!   STRONG PULL") :
+            Fight.Resistance==Pull::Tired ? TEXT("PIKE   /   TIRED") : TEXT("PIKE   /   CALM"),
+            0,-78,1.58f,Ease ? Gold : White);
+        Meter(TEXT("Reeled"),Fight.Progress,-36,Mint);
+        Meter(TEXT("Tension"),Fight.Tension,-4,Ease ? Alert : Gold);
+        Meter(TEXT("Stamina"),Fight.Stamina,28,Dim);
+        Rect(0,75,344,40,Ease ? Gold : Mint);
+        Label(Ease ? (Fight.Held ? TEXT("RELEASE NOW") : TEXT("GIVE LINE")) :
+            TEXT("HOLD TO REEL"),0,75,1.64f,Ink);
+        return;
+    }
     // The bar and number read the same integer that decides the catch.
     const FLinearColor Fill = Fight.Progress<=20 ? FLinearColor(1,.17f,.08f) : Mint;
     Rect(0,0,368,108,Ink);
@@ -109,7 +136,7 @@ void ADrillHUD::DrawFight(const FFishingFight& Fight)
     if (Fight.Progress>=75)
     {
         Pill(0,107,368,46,Ink);
-        Label(TEXT("At 100%, push the mouse forward"),0,107,1.27f,Mint);
+        Label(TEXT("At 100%, push forward or press R"),0,107,1.27f,Mint);
     }
 }
 

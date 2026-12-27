@@ -48,6 +48,7 @@ private:
     class ULightComponent* Sun;
 
     FLakeForecast Forecast;
+    bool Fixed = false;
     float LastStorm = -1.f;
     FVector2D Drift = FVector2D::ZeroVector;
     void UpdateWeather(float DeltaSeconds);

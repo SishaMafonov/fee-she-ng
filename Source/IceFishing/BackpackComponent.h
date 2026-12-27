@@ -28,6 +28,11 @@ struct FPackStorage
     int32 SellOne(FName Species);
     int32 SellAll();
     bool UpgradeRod(int32& Level);
+    static constexpr int32 FinderPrice = 15000;
+    bool HasFinder() const { return Finder; }
+    bool BuyFinder(int32 Level);
+    bool NeedsWorms() const;
+    bool ClaimWorms();
 
     FIntRect Bounds(EPackItem Item, int32 Stack = 0) const;
     EPackItem At(FIntPoint Cell) const;
@@ -56,8 +61,13 @@ struct FPackStorage
     bool UseFirework();
     bool StoreFish(FName Species);
     const TArray<FName>& Catch() const { return Fish; }
+#if !UE_BUILD_SHIPPING
+    void SetTrialKit(int32 Wallet, EBait Type, int32 Units);
+#endif
 
 private:
+    friend class UFishAlmanac;
+    bool Finder = false;
     int32 Cash = 10000;
     int32 StockJars[LakeBait::Count];
     EBait ActiveBait = EBait::Worms;

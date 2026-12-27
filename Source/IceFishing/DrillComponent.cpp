@@ -298,6 +298,22 @@ void ADrillHUD::DrawHUD()
         DrawFirework(*Walker->Firework);
         return;
     }
+    const auto* Lake = GetWorld()->GetAuthGameMode<ALakeGameMode>();
+    if (Lake && Lake->HabitatTrial && !Walker->InShop() && !Walker->Fishing->HasLineOut() &&
+        !Walker->Fishing->IsPreviewing() && !Walker->IsSubmerged())
+    {
+        const auto Point = Walker->GetActorLocation();
+        const auto Area = LakeFish::AreaAt(Point.X);
+        const float Unit = FMath::Min(Canvas->SizeY/800.f,Canvas->SizeX/1050.f);
+        DrawRect(FLinearColor(.008f,.026f,.042f,.9f),Canvas->SizeX-262*Unit,24*Unit,238*Unit,61*Unit);
+        DrawText(LakeFish::AreaLabel(Area),FLinearColor::White,Canvas->SizeX-248*Unit,31*Unit,
+            GEngine->GetLargeFont(),1.45f*Unit);
+        const float East = Walker->GetControlRotation().Vector().GetSafeNormal2D().X;
+        const TCHAR* Bearing = East>.5f ? TEXT("East   /   Ridge ahead") : East<-.5f ?
+            TEXT("West   /   Pine & Fin ahead") : TEXT("Turn toward the ridge");
+        DrawText(Bearing,FLinearColor(.22f,.83f,.65f),Canvas->SizeX-248*Unit,58*Unit,
+            GEngine->GetLargeFont(),1.14f*Unit);
+    }
     if (Walker->Fishing->AttemptInProgress())
     {
         if (const auto* Fight = Walker->Fishing->Encounter()) DrawFight(*Fight);
@@ -314,12 +330,36 @@ void ADrillHUD::DrawHUD()
         const auto& Bait = LakeBait::Get(Box.EquippedBait());
         const float S = FMath::Min(Canvas->SizeY/800.f,Canvas->SizeX/1050.f);
         const FLinearColor Ink(.008f,.026f,.042f,.94f), Mint(.22f,.83f,.65f);
-        DrawRect(Ink,24*S,24*S,246*S,76*S);
+        DrawRect(Ink,24*S,24*S,246*S,105*S);
         DrawTexture(Walker->Backpack->Art(Bait.Icon),32*S,30*S,54*S,63*S,0,0,1,1);
         DrawText(FString::Printf(TEXT("%s   x%d"),Bait.Label,Box.BaitCount()),FLinearColor::White,
             94*S,34*S,GEngine->GetLargeFont(),1.7f*S);
         DrawText(Box.HasOtherBait() ? TEXT("Q   Switch bait") : TEXT("P   Fish almanac"),Mint,
             94*S,65*S,GEngine->GetLargeFont(),1.35f*S);
+        const auto* Target = Drill->AimedHole();
+        if (Lake && Lake->FinderTrial && Box.HasFinder() && Target && !Target->IsDepleted())
+        {
+            const int32 Loss = Lake->PressureTrial ?
+                Lake->Pressure.Penalty(Target->GetActorLocation(),GetWorld()->TimeSeconds) : 0;
+            const int32 Chance = FFishingFight::FishChance(Lake->WeatherIntensity())-Loss;
+            DrawRect(Ink,24*S,194*S,340*S,38*S);
+            DrawText(FString::Printf(TEXT("Finder    /    %d%% bite per check"),Chance),Mint,
+                34*S,201*S,GEngine->GetLargeFont(),1.42f*S);
+        }
+        if (Lake && Lake->PressureTrial && Target)
+        {
+            const int32 Penalty = Lake->Pressure.Penalty(Target->GetActorLocation(),GetWorld()->TimeSeconds);
+            if (Penalty)
+            {
+                DrawRect(Ink,24*S,132*S,340*S,58*S);
+                DrawText(FString::Printf(TEXT("Low activity   /   -%d points"),Penalty),FLinearColor(1,.65f,.2f),
+                    34*S,137*S,GEngine->GetLargeFont(),1.42f*S);
+                DrawText(TEXT("Try another patch or let this one rest"),FLinearColor::White,
+                    34*S,164*S,GEngine->GetLargeFont(),1.16f*S);
+            }
+        }
+        DrawText(Walker->Fishing->WideHook ? TEXT("H   Hook   240 ms") : TEXT("H   Hook   120 ms"),Mint,
+            94*S,91*S,GEngine->GetLargeFont(),1.35f*S);
     }
     else if (Text.IsEmpty()) Text = Rod ? Walker->Fishing->Prompt() : Drill->Prompt();
     if (Text.IsEmpty() && !Rod) return;

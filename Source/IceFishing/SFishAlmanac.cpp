@@ -3,6 +3,7 @@
 #include "FishAlmanac.h"
 #include "FishingComponent.h"
 #include "LakeGameMode.h"
+#include "Engine/World.h"
 #include "Engine/Texture2D.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
@@ -217,9 +218,23 @@ int32 SFishAlmanac::OnPaint(const FPaintArgs&,const FGeometry& G,const FSlateRec
 
     const float Bottom = PageSize.Y-130;
     Box(32,Bottom,1096,57,Panel);
-    Status(53,Bottom+18,Complete);
-    Text(Complete ? TEXT("Winter Lake complete! Next level unlocked.") :
-        TEXT("Catch every species to unlock the next level."),90,Bottom+14,16,Complete ? Mint : White);
+    if (Complete) Text(TEXT("LAKE COMPLETE"),439,53,16,Mint);
+    const auto& Entry = LakeFish::Species[Selected];
+    const auto Best = Book.Record(Selected);
+    const FString Stats = Best.LongestMM && Best.HeaviestG ?
+        FString::Printf(TEXT("%s    /    %d landed    /    Longest %.1f cm    /    Heaviest %.3f kg"),
+            Entry.Label,Best.Landed,Best.LongestMM*.1f,Best.HeaviestG*.001f) :
+        Book.HasCaught(Selected) ? FString::Printf(TEXT("%s    /    Earlier catch    /    Size unknown"),Entry.Label) :
+        FString::Printf(TEXT("%s    /    Rod Lv. %d    /    %s"),Entry.Label,Entry.MinRodLevel,*Entry.BaitList());
+    Text(Stats,51,Bottom+15,15,Book.HasCaught(Selected) ? Mint : White);
+    const auto* Lake = Walker->GetWorld()->GetAuthGameMode<ALakeGameMode>();
+    if (Lake && Lake->HabitatTrial && Entry.Takes(EBait::Anchovies))
+    {
+        const TCHAR* Tip = Selected==8 ? TEXT("Beluga   /   Try anchovies by the eastern ridge") :
+            Selected==4 ? TEXT("Pike   /   Try anchovies near Pine & Fin") :
+            TEXT("Anglerfish   /   Try the eastern trench");
+        Text(Tip,51,Bottom+57,12,Gold);
+    }
     if (Book.HasUnsavedChanges()) Text(TEXT("Progress not saved"),917,Bottom+17,13,Gold);
     Text(TEXT("Arrow keys    Select"),34,Bottom+83,13,Muted);
     Text(TEXT("Click or Enter    Animate a caught fish"),580,Bottom+83,13,Muted,true);

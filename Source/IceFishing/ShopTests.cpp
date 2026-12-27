@@ -251,6 +251,17 @@ namespace
                     break;
                 case 31:
                     if (!Test.TestTrue(TEXT("Bait shop still focused"),Focus.IsValid() && Focus->GetType()==TEXT("SShop"))) return End();
+                    {
+                        const FPackStorage FullKit = Box;
+                        Box.SetTrialKit(500,EBait::Worms,0);
+                        Pack->RodLevel = 1;
+                        Click(*Focus,{228,350});
+                        Click(*Focus,{197,605});
+                        Click(*Focus,{197,605});
+                        Test.TestTrue(TEXT("Emergency counter click grants once"),Pack->RodLevel==2 &&
+                            Box.Balance()==0 && Box.JarStock()==100 && Box.BaitCount()==3);
+                        Box = FullKit;
+                    }
                     Focus->OnKeyDown(Focus->GetCachedGeometry(),FKeyEvent(EKeys::Escape,FModifierKeysState(),0,false,0,0));
                     Test.TestFalse(TEXT("Close restores game"),Pack->IsOpen() || PC->IsMoveInputIgnored() || PC->IsLookInputIgnored());
                     PC->SetControlRotation(FRotator(-6,180,0));

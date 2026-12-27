@@ -3,6 +3,7 @@
 #include "SFishAlmanac.h"
 #include "SShop.h"
 #include "LakeGameMode.h"
+#include "FishingComponent.h"
 #include "FishSpecies.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
@@ -12,6 +13,18 @@
 const EPackItem FPackStorage::SingleItems[] = {
     EPackItem::Rod, EPackItem::Container, EPackItem::Firework
 };
+
+#if !UE_BUILD_SHIPPING
+void FPackStorage::SetTrialKit(int32 Wallet, EBait Type, int32 Units)
+{
+    *this = FPackStorage();
+    Cash = FMath::Clamp(Wallet,0,1000000)*100;
+    ActiveBait = Type;
+    Stacks[0].Units = 0;
+    if (Type!=EBait::Worms && Units>0) Stacks.Add(FBaitStack{FIntPoint(6,0),0,Type});
+    Stacks.Last().Units = FMath::Clamp(Units,0,BaitCapacity);
+}
+#endif
 
 FIntRect FPackStorage::Bounds(EPackItem Item, int32 Stack) const
 {
@@ -174,6 +187,31 @@ bool FPackStorage::BuyJars(int32 Count, EBait Type)
     return true;
 }
 
+bool FPackStorage::BuyFinder(int32 Level)
+{
+    if (Level<2 || Finder || Cash<FinderPrice) return false;
+    Cash -= FinderPrice;
+    Finder = true;
+    return true;
+}
+
+bool FPackStorage::NeedsWorms() const
+{
+    if (BaitCount() || HasOtherBait() || CatchValue()) return false;
+    for (int32 I=0; I<LakeBait::Count; ++I)
+        if (StockJars[I]>0 && Cash>=LakeBait::Types[I].JarPrice) return false;
+    return true;
+}
+
+bool FPackStorage::ClaimWorms()
+{
+    if (!NeedsWorms()) return false;
+    check(Stacks.Num()==1 && Stacks[0].Type==EBait::Worms);
+    Stacks[0].Units = 3;
+    ActiveBait = EBait::Worms;
+    return true;
+}
+
 bool FPackStorage::UpgradeRod(int32& Level)
 {
     if (Level!=1 || Cash<RodPrice) return false;
@@ -250,6 +288,11 @@ void UBackpackComponent::Open(APlayerController* Player, EPanel Panel)
     User = Player;
     Viewport = Client;
     CurrentPanel = Panel;
+    if (Panel==EPanel::Catalogue)
+    {
+        auto* Walker = CastChecked<ALakeWalker>(GetOwner());
+        Walker->Fishing->Journal.Event(TEXT("shop_open"),*this,Walker->GetActorLocation());
+    }
     if (Panel==EPanel::Almanac) Window = SNew(SFishAlmanac).Walker(CastChecked<ALakeWalker>(GetOwner()));
     else if (Panel==EPanel::Catalogue) Window = SNew(SShop).Backpack(this);
     else Window = SNew(SBackpack).Backpack(this);
@@ -266,6 +309,11 @@ void UBackpackComponent::Open(APlayerController* Player, EPanel Panel)
 void UBackpackComponent::Close()
 {
     if (!IsOpen()) return;
+    if (CurrentPanel==EPanel::Catalogue)
+    {
+        auto* Walker = CastChecked<ALakeWalker>(GetOwner());
+        Walker->Fishing->Journal.Event(TEXT("shop_close"),*this,Walker->GetActorLocation());
+    }
     if (Viewport.IsValid()) Viewport->RemoveViewportWidgetContent(Window.ToSharedRef());
     if (APlayerController* Player = User.Get())
     {

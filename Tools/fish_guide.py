@@ -116,7 +116,7 @@ for n,(key,label) in enumerate(entries):
         rig.scale = (1.22,)*3
         caption("R A R E   C A T C H",8,-47.6,1.68,gold,"LEFT")
         caption(label,8,-53,5,milk,"LEFT")
-        caption("%d cm    /    1%% of fish"%round(width),8,-58.1,2.1,mint,"LEFT")
+        caption("%d cm    /    Takes anchovies"%round(width),8,-58.1,2.1,mint,"LEFT")
         caption("Look for the glowing lure.",8,-63,1.95,milk,"LEFT")
     else:
         x,z = ((n%3)-1)*37,23-(n//3)*24

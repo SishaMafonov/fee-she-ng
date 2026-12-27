@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "FishingFight.h"
+#include "LakeJournal.h"
 #include "FishingComponent.generated.h"
 
 class AFishingHole;
@@ -23,6 +24,7 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
+    FLakeJournal Journal;
     void Toggle();
     void ChangeBait();
     UPROPERTY(Transient)
@@ -37,6 +39,11 @@ public:
     bool IsPreviewing() const { return Preview; }
     void Use();
     void Release();
+    void Lift();
+    void SaveCareer();
+    void ToggleHookWidth();
+    bool WideHook = false;
+    bool PikeTrial = false;
     bool CapturesMouse() const;
     void Pull(float Forward);
     void Retrieve();
@@ -68,6 +75,7 @@ private:
     FFishingFight Fight;
     float LandedAt = 0.f;
     bool Kept = false;
+    FRandomStream Sizes;
     void UpdateFight(float Now, FFishingFight::EInput Input);
     int32 RollPercent();
     void FinishAttempt(FFishingFight::EResult Outcome);
@@ -82,6 +90,8 @@ private:
     TArray<UStaticMeshComponent*> Parts;
 
     UStaticMeshComponent* AddPart(FName Name);
+    UPROPERTY()
+    class USoundWave* SurgeSound;
     UStaticMeshComponent* Rod = nullptr;
     UStaticMeshComponent* Reel = nullptr;
     UStaticMeshComponent* UpperLine = nullptr;
